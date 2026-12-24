@@ -861,7 +861,7 @@
     for (const img of doc.querySelectorAll('img')) {
       const src = absUrl(img.getAttribute('data-original') || img.getAttribute('data-src') || img.getAttribute('src'), baseUrl);
       if (!src || seenImg.has(src)) continue;
-      if (/spacer|blank|icon|logo|btn|button|banner|favicon|avatar|1x1|loading|no[-_]?image|ad\/|share|social|sns|sprite|badge|stamp|arrow|check|close|menu|dummy|pixel|qr/i.test(src)) continue;
+      if (/spacer|blank|icon|logo|btn|button|banner|favicon|avatar|1x1|loading|no[-_]?image|\/ads?\/|share|social|sns|sprite|badge|stamp|arrow|check|close|menu|dummy|pixel|qr/i.test(src)) continue;
       if (/circle\.ms\/.*(?:static|assets\/img\/common|images\/common|\/img\/common\/)/i.test(src)) continue;
 
       const alt = (img.getAttribute('alt') || '').trim();

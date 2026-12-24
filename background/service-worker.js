@@ -10,9 +10,12 @@ import {
   saveSettings,
   appendLog,
   mergeBoothRecord,
-  dedupeStrings
+  dedupeStrings,
+  getAllPlans
 } from '../lib/storage.js';
-import { scoreShinagakiCandidate, extractXHandle } from '../lib/scoring.js';
+import { extractXHandle } from '../lib/scoring.js';
+import { comiketNumber, verdictRank } from '../lib/info-filter.js';
+import { boothStatus, refilterBooth, screenPost, titleVerdict } from '../lib/screening.js';
 import { collectFromPixiv } from '../lib/pixiv-client.js';
 import { fetchAndCacheImage } from '../lib/image-fetcher.js';
 
@@ -75,6 +78,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       return;
     }
     prepareAndStartCollection(msg.options || {})
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, error: err.message }));
+    return true;
+  }
+
+  if (msg.type === 'REFILTER_IMAGES') {
+    if (runState.running) {
+      sendResponse({ ok: false, error: '수집이 끝난 뒤에 다시 눌러 주세요.' });
+      return;
+    }
+    refilterJob()
       .then((res) => sendResponse(res))
       .catch((err) => sendResponse({ ok: false, error: err.message }));
     return true;
@@ -452,6 +466,11 @@ async function startCollectionJob(targets, options) {
 
   let xWorkerTabId = null;
   let circleMsWorkerTabId = null;
+  const markedUrls = await getMarkedUrls();
+  const refilterExisting = async (booth) => {
+    const { removed } = await refilterBooth(booth, settings, markedUrls);
+    if (removed) await log('muted', `[거르기] ${booth.circleName}: 기존 이미지 ${removed}장을 걸렀습니다.`, booth.id);
+  };
 
   try {
     for (let i = 0; i < targets.length; i++) {
@@ -473,13 +492,20 @@ async function startCollectionJob(targets, options) {
           const res = await fetchCircleMsDetail(booth, settings, () => circleMsWorkerTabId, (id) => { circleMsWorkerTabId = id; });
           if (res.data) {
             booth = mergeBoothRecord(booth, res.data);
-            applyCircleMsImages(booth, res.data, settings);
+            // Titles are matched against the event code, so an old saved code would find nothing
+            if (comiketNumber(res.data.eventCode) > (comiketNumber(settings.eventCode) ?? Infinity)) {
+              await log('warn', `설정의 행사 코드는 ${settings.eventCode}인데 circle.ms 페이지는 ${res.data.eventCode}입니다. 이번 수집은 ${res.data.eventCode}로 찾습니다. (설정에서 행사 코드를 바꿔 주세요)`);
+              settings.eventCode = res.data.eventCode;
+            }
+            await refilterExisting(booth);
+            const r = await applyCircleMsImages(booth, res.data, settings);
+            const detail = `${res.detail}${res.imageCount ? ` 중 인포 ${r.kept}장` : ''}`;
             booth.attempts.circleMs = {
-              status: res.imageCount > 0 ? 'found' : 'no_image',
-              detail: res.detail,
+              status: r.kept > 0 ? 'found' : 'no_image',
+              detail,
               ts: Date.now()
             };
-            await log('info', `[circle.ms] ${booth.circleName}: ${res.detail}`, booth.id);
+            await log('info', `[circle.ms] ${booth.circleName}: ${detail}`, booth.id);
           } else {
             booth.attempts.circleMs = { status: 'error', detail: res.detail, ts: Date.now() };
             await log('warn', `[circle.ms] ${booth.circleName}: ${res.detail}`, booth.id);
@@ -492,21 +518,26 @@ async function startCollectionJob(targets, options) {
           break;
         }
 
+        // Images collected before the info filter existed, or under another event code
+        await refilterExisting(booth);
+
         // Step 2: pixiv
         if (settings.sources.pixiv && (booth.links?.pixiv?.length || 0) > 0) {
           runState.phase = 'pixiv';
           broadcast({});
           try {
-            const pRes = await collectFromPixiv(booth, settings, log);
-            if (pRes.images?.length > 0) {
-              mergeCandidateImages(booth, pRes.images);
-            }
+            const pRes = await collectFromPixiv(
+              booth,
+              settings,
+              (images, verdict, opts) => screenPost(booth, images, verdict, settings, opts),
+              log
+            );
             booth.attempts.pixiv = {
               status: pRes.status,
               detail: pRes.detail,
               ts: Date.now()
             };
-            await log(pRes.images?.length ? 'info' : 'muted', `[pixiv] ${booth.circleName}: ${pRes.detail}`, booth.id);
+            await log(pRes.kept ? 'info' : 'muted', `[pixiv] ${booth.circleName}: ${pRes.detail}`, booth.id);
           } catch (err) {
             booth.attempts.pixiv = { status: 'error', detail: err.message, ts: Date.now() };
             await log('error', `[pixiv] ${booth.circleName}: ${err.message}`, booth.id);
@@ -547,11 +578,8 @@ async function startCollectionJob(targets, options) {
             booth.attempts.x = { status: 'blocked', detail: xRes.reason, ts: Date.now() };
             await log('error', `[X 중단] ${xRes.reason} — 남은 부스는 X 탐색을 건너뛰고 Gemini 프롬프트 대상으로 유지합니다.`, booth.id);
           } else {
-            if (xRes.images?.length > 0) {
-              mergeCandidateImages(booth, xRes.images);
-            }
             booth.attempts.x = { status: xRes.status, detail: xRes.detail, ts: Date.now() };
-            await log(xRes.images?.length ? 'info' : 'muted', `[X] ${booth.circleName}: ${xRes.detail}`, booth.id);
+            await log(xRes.kept ? 'info' : 'muted', `[X] ${booth.circleName}: ${xRes.detail}`, booth.id);
           }
           await sleep(jitter(settings.x.delayMs || 4200, 0.2));
         } else if (settings.sources.x && !hasFoundHigh && !(booth.links?.x?.length)) {
@@ -559,7 +587,7 @@ async function startCollectionJob(targets, options) {
         }
 
         // Recompute overall booth status
-        booth.status = computeBoothStatus(booth);
+        booth.status = boothStatus(booth);
         booth.needsPrompt = booth.status === 'missing' || booth.status === 'candidate' || booth.status === 'error';
 
         // Pre-cache images in IndexedDB if embedInHtml is enabled
@@ -671,14 +699,14 @@ async function collectFromX(booth, settings, getTabId, setTabId) {
     (booth.links?.x || []).map(extractXHandle).filter(Boolean)
   );
   if (handles.length === 0) {
-    return { status: 'skipped', images: [], detail: '유효한 X 핸들 없음' };
+    return { status: 'skipped', kept: 0, detail: '유효한 X 핸들 없음' };
   }
 
   const handle = handles[0];
   const eventCode = (settings.eventCode || '').trim();
-  const queryParts = ['お品書き', '品書き', '頒布物', '新刊'];
+  const queryParts = ['お品書き', '品書き', 'おしながき', 'しながき'];
   if (eventCode) queryParts.push(eventCode);
-  const searchQuery = `from:${handle} (${queryParts.join(' OR ')})`;
+  const searchQuery = `from:${handle} (${queryParts.join(' OR ')}) filter:images`;
   const targetUrl = settings.x.useSearchQuery
     ? `https://x.com/search?q=${encodeURIComponent(searchQuery)}&src=typed_query&f=live`
     : `https://x.com/${handle}/media`;
@@ -712,110 +740,100 @@ async function collectFromX(booth, settings, getTabId, setTabId) {
     return { blocked: true, reason: res.reason || 'X 접근 제한' };
   }
   if (res?.notFound || res?.protected) {
-    return { status: 'missing', images: [], detail: res.reason };
+    return { status: 'missing', kept: 0, detail: res.reason };
   }
 
   const tweets = res?.tweets || [];
-  const scored = [];
-  for (const t of tweets) {
-    const ev = scoreShinagakiCandidate({
-      text: t.text || '',
-      eventCode,
-      space: booth.space,
-      circleName: booth.circleName,
-      postedAt: t.postedAt,
-      recencyDays: 60,
-      source: 'x'
-    });
-    if (ev.score >= (settings.x.minScore ?? 3)) {
-      scored.push({ ...t, ...ev });
-    }
-  }
+  const posts = tweets
+    .map((t) => ({ ...t, verdict: titleVerdict({ title: t.text || '', postedAt: t.postedAt }, settings) }))
+    .filter((t) => t.verdict.ok)
+    .sort((a, b) => verdictRank(a.verdict) - verdictRank(b.verdict) || String(b.postedAt).localeCompare(String(a.postedAt)));
 
-  scored.sort((a, b) => b.score - a.score);
   const maxImages = settings.x.maxImagesPerBooth || 4;
-  const images = [];
-  for (const t of scored) {
-    const isExplicitShinagaki = /お品書き|おしながき|品書き|しながき|頒布物一覧|頒布リスト|oshinagaki|shinagaki|시나가키|품목표|가격표/i.test(
-      t.text || ''
-    );
-    for (const url of t.mediaUrls || []) {
-      if (images.length >= maxImages) break;
-      images.push({
-        url,
-        thumbUrl: url,
-        source: 'x',
-        sourceUrl: t.tweetUrl,
-        title: `X @${handle}`,
-        caption: (t.text || '').slice(0, 220),
-        postedAt: t.postedAt,
-        score: t.score,
-        confidence: isExplicitShinagaki ? 'high' : t.confidence,
-        reasons: t.reasons,
-        approved: isExplicitShinagaki
-      });
-    }
-    if (images.length >= maxImages) break;
+  const total = { kept: 0, adopted: 0, dropped: 0 };
+  let adoptedRank = Infinity;
+  for (const t of posts) {
+    if (total.kept >= maxImages || verdictRank(t.verdict) > adoptedRank) break;
+    const images = (t.mediaUrls || []).map((url) => ({
+      url,
+      thumbUrl: url,
+      source: 'x',
+      sourceUrl: t.tweetUrl,
+      title: `X @${handle}`,
+      caption: (t.text || '').slice(0, 220),
+      postedAt: t.postedAt
+    }));
+    const r = await screenPost(booth, images, t.verdict, settings, { limit: maxImages - total.kept });
+    if (r.adopted > 0) adoptedRank = verdictRank(t.verdict);
+    for (const k of Object.keys(total)) total[k] += r[k];
   }
 
-  if (images.length === 0) {
-    return { status: 'missing', images: [], detail: `@${handle}: 시나가키 후보 게시물 없음 (${tweets.length}개 확인)` };
-  }
   return {
-    status: images.some((i) => i.approved) ? 'found' : 'candidate',
-    images,
-    detail: `@${handle}: 이미지 ${images.length}장 확보 (최고점 ${scored[0].score})`
+    status: total.adopted ? 'found' : total.kept ? 'candidate' : 'missing',
+    kept: total.kept,
+    detail: `@${handle}: 게시물 ${tweets.length}개 중 제목 일치 ${posts.length}건 / 인포 ${total.kept}장${total.dropped ? ` (거름 ${total.dropped}장)` : ''}`
   };
 }
 
-function applyCircleMsImages(booth, parsed, settings) {
-  const incoming = [];
+/** circle.ms images have no post title, so only a label, file name or heading saying お品書き counts. */
+async function applyCircleMsImages(booth, parsed, settings) {
+  const total = { kept: 0, adopted: 0, dropped: 0 };
   for (const img of parsed.images || []) {
-    // Score ONLY the image's own title/alt/filename — NOT the whole booth comment!
-    const ev = scoreShinagakiCandidate({
-      text: `${img.title || ''}`,
-      eventCode: settings.eventCode,
-      space: booth.space,
-      circleName: booth.circleName,
-      source: img.source
-    });
-    const confidence = img.isShinagaki ? 'high' : img.isSample ? 'medium' : 'low';
-    incoming.push({
+    const verdict = img.isShinagaki
+      ? { ok: true, level: 'sheet', reason: '제목에 お品書き' }
+      : titleVerdict({ title: img.title || '' }, settings);
+    const image = {
       url: img.url,
       thumbUrl: img.thumbUrl || img.url,
       source: 'circle.ms',
       sourceUrl: img.sourceUrl || booth.circleUrl,
       title: img.title || 'circle.ms 이미지',
       caption: img.caption || '',
-      score: img.isShinagaki ? Math.max(ev.score, 9) : Math.min(ev.score, 5),
-      confidence,
-      reasons: ev.reasons,
-      // Strict default: only auto-adopt when explicitly labeled お品書き/品書き/shinagaki
-      approved: Boolean(img.isShinagaki)
-    });
+      labelled: Boolean(img.isShinagaki)
+    };
+    const r = await screenPost(booth, [image], verdict, settings);
+    for (const k of Object.keys(total)) total[k] += r[k];
   }
-  if (incoming.length > 0) {
-    mergeCandidateImages(booth, incoming);
-  }
+  return total;
 }
 
-function mergeCandidateImages(booth, incoming) {
-  if (!Array.isArray(booth.images)) booth.images = [];
-  const existingUrls = new Set(booth.images.map((i) => i.url));
-  for (const img of incoming) {
-    if (!img?.url || existingUrls.has(img.url)) continue;
-    existingUrls.add(img.url);
-    booth.images.push(img);
-  }
-  booth.images.sort((a, b) => (Number(Boolean(b.approved)) - Number(Boolean(a.approved))) || ((b.score || 0) - (a.score || 0)));
+/** Images with circles drawn on them are the user's work; the filter never takes them away. */
+async function getMarkedUrls() {
+  const plans = Object.values(await getAllPlans());
+  return new Set(
+    plans.flatMap((p) => Object.entries(p?.marks || {}).filter(([, m]) => m?.length).map(([url]) => url))
+  );
 }
 
-function computeBoothStatus(booth) {
-  const imgs = booth.images || [];
-  if (imgs.some((i) => i.approved === true)) return 'found';
-  if ((booth.items || []).length > 0) return 'manual';
-  if (imgs.length > 0) return 'candidate';
-  return 'missing';
+/** Run the info filter over everything collected so far. */
+async function refilterJob() {
+  const settings = await getSettings();
+  const markedUrls = await getMarkedUrls();
+  const ids = (await getAllBooths()).filter((b) => b.images?.length || b.filtered?.length).map((b) => b.id);
+  const total = { removed: 0, restored: 0 };
+  runState = { ...runState, running: true, stopRequested: false, phase: '인포만 남기기', current: 0, total: ids.length, currentBoothName: '', xBlocked: false };
+  broadcast({});
+  try {
+    for (const id of ids) {
+      if (runState.stopRequested) break;
+      const booth = await getBooth(id);
+      if (!booth) continue;
+      runState.current++;
+      runState.currentBoothName = booth.circleName;
+      broadcast({});
+      const r = await refilterBooth(booth, settings, markedUrls);
+      total.removed += r.removed;
+      total.restored += r.restored;
+      await putBooth(booth);
+    }
+  } finally {
+    runState.running = false;
+    runState.phase = 'idle';
+    runState.currentBoothName = '';
+    broadcast({ boothsUpdated: true });
+  }
+  await log('info', `인포만 남기기 완료 (행사 코드 ${settings.eventCode || '없음'}): ${total.removed}장 거름${total.restored ? `, ${total.restored}장 되살림` : ''}`);
+  return { ok: true, ...total };
 }
 
 async function waitForTabLoad(tabId, timeoutMs = 12000) {

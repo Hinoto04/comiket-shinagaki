@@ -61,6 +61,7 @@
         <option value="pending">대기</option>
         <option value="prompt">Gemini 프롬프트 대상</option>
       </select>
+      <button id="refilterBtn" class="btn small" title="모아 둔 이미지에서 제목이 맞지 않거나 표지·샘플·아이콘인 것을 뺍니다">🧹 인포만 남기기</button>
       <button id="unapproveAllBtn" class="btn small" title="기존 자동 채택된 이미지를 모두 미채택(후보)으로 되돌립니다">전체 미채택 초기화</button>
       <button id="cacheBtn" class="btn small">💾 이미지 오프라인 캐시</button>
     </div>
@@ -182,11 +183,11 @@
         <button class="btn small" data-close="settingsModal">닫기</button>
       </div>
       <div class="settings-grid">
-        <label>행사 코드 (검색/점수용)
-          <input type="text" id="setEventCode" placeholder="예: C107" />
+        <label>행사 코드 (제목에서 찾을 이름)
+          <input type="text" id="setEventCode" placeholder="예: C109" />
         </label>
         <label>HTML 보고서 제목
-          <input type="text" id="setEventTitle" placeholder="예: C107 부스 인포 모음" />
+          <input type="text" id="setEventTitle" placeholder="예: C109 부스 인포 모음" />
         </label>
         <fieldset>
           <legend>수집 소스</legend>
@@ -195,11 +196,16 @@
           <label class="chk"><input type="checkbox" id="setSrcX" /> X(Twitter) 탐색 (로그인된 브라우저 탭 재사용, 느림/차단 시 자동 중단)</label>
         </fieldset>
         <fieldset>
+          <legend>인포 거르기</legend>
+          <p class="hint">제목이나 글에 お品書き(おしながき·시나가키) 또는 행사 코드가 있는 게시물만 받습니다.</p>
+          <label class="chk"><input type="checkbox" id="setCheckLayout" /> 그중 표지·샘플·아이콘처럼 인포 양식이 아닌 이미지는 빼기</label>
+          <label>행사 코드 없는 お品書き는 며칠 이내 글만 받을지 <input type="number" id="setRecencyDays" min="7" max="365" /></label>
+        </fieldset>
+        <fieldset>
           <legend>pixiv 세부 설정</legend>
           <div class="two-col">
-            <label>최근 작품 확인 수 <input type="number" id="setPixivRecent" min="3" max="30" /></label>
+            <label>제목을 확인할 최근 작품 수 <input type="number" id="setPixivRecent" min="10" max="96" /></label>
             <label>최대 페이지/작품 <input type="number" id="setPixivPages" min="1" max="10" /></label>
-            <label>최소 점수 기준 <input type="number" id="setPixivMinScore" min="1" max="15" step="0.5" /></label>
             <label>요청 간격(ms) <input type="number" id="setPixivDelay" min="300" max="5000" step="100" /></label>
           </div>
           <label class="chk"><input type="checkbox" id="setPixivOrig" /> 원본 해상도 우선 사용 (용량 커짐)</label>

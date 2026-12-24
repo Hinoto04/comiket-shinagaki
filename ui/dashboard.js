@@ -28,6 +28,7 @@ let cachedImages = new Map();
 let activeDay = 'all';
 let viewMode = 'review'; // 'review' | 'viewer'
 let editingBoothId = null;
+const openFiltered = new Set(); // booths whose filtered-out images are unfolded
 
 // Lightbox state
 let lbItems = [];
@@ -134,6 +135,7 @@ function renderGrid() {
   el('viewerGrid').style.display = isViewer ? 'grid' : 'none';
   el('viewerStats').style.display = isViewer ? 'flex' : 'none';
   el('unapproveAllBtn').style.display = isViewer ? 'none' : 'inline-flex';
+  el('refilterBtn').style.display = isViewer ? 'none' : 'inline-flex';
   el('statusFilter').style.display = isViewer ? 'none' : 'inline-block';
 
   if (isViewer) {
@@ -175,11 +177,11 @@ function renderGrid() {
                 const src = cachedImages.get(im.url) || im.thumbUrl || im.url;
                 const fullSrc = cachedImages.get(im.url) || im.url || src;
                 const on = im.approved === true;
-                const metaLabel = `${im.source}${im.score ? ` · ${im.score}점` : ''}${im.title ? ` · ${im.title}` : ''}`;
+                const metaLabel = imageMeta(im);
                 return `<div class="thumb-item ${on ? 'approved' : 'rejected'}">
                   <img class="previewable" src="${esc(src)}" data-preview-src="${esc(fullSrc)}" data-preview-meta="${esc(metaLabel)}" data-lb-booth="${esc(b.id)}" data-lb-idx="${idx}" loading="lazy" alt="${esc(im.title || '')}" />
                   <div class="thumb-meta">
-                    <span>${esc(im.source)}${im.score ? ` · ${im.score}` : ''}</span>
+                    <span>${esc(im.source)}</span>
                     <button class="thumb-btn ${on ? 'on' : ''}" data-toggle-img="${esc(b.id)}" data-idx="${idx}">${on ? '✓ 채택됨' : '채택'}</button>
                   </div>
                 </div>`;
@@ -188,12 +190,12 @@ function renderGrid() {
           </div>`
         : '';
 
-      const itemsHtml = (b.items || []).length
+      const itemsHtml = filteredHtml(b) + ((b.items || []).length
         ? `<div class="items-mini"><strong>품목 ${b.items.length}개:</strong> ${b.items
             .slice(0, 4)
             .map((it) => `${esc(it.name)}(${it.price ? '¥' + it.price.toLocaleString() : '-'})`)
             .join(', ')}${b.items.length > 4 ? ' ...' : ''}</div>`
-        : '';
+        : '');
 
       return `<article class="bcard">
         <div class="bcard-head">
@@ -228,6 +230,13 @@ function renderGrid() {
     btn.onclick = async () => {
       await toggleBoothImageApproval(btn.dataset.toggleImg, Number(btn.dataset.idx));
     };
+  });
+
+  el('boothGrid').querySelectorAll('[data-filtered]').forEach((d) => {
+    d.ontoggle = () => (d.open ? openFiltered.add(d.dataset.filtered) : openFiltered.delete(d.dataset.filtered));
+  });
+  el('boothGrid').querySelectorAll('[data-restore-img]').forEach((btn) => {
+    btn.onclick = () => restoreFilteredImage(btn.dataset.restoreImg, btn.dataset.url);
   });
 
   bindPreviewAndLightbox(el('boothGrid'));
@@ -403,10 +412,51 @@ function renderViewerGrid() {
   });
 }
 
+const imageMeta = (im) =>
+  [im.source, im.fit != null ? `인포 양식 ${Math.round(im.fit * 100)}%` : '', im.title].filter(Boolean).join(' · ');
+
+/** What the info filter took out of a booth, most sheet-like first. */
+function filteredHtml(b) {
+  const list = [...(b.filtered || [])].sort((x, y) => (y.fit || 0) - (x.fit || 0));
+  if (!list.length) return '';
+  return `<details class="filtered" data-filtered="${esc(b.id)}" ${openFiltered.has(String(b.id)) ? 'open' : ''}>
+    <summary>걸러낸 이미지 ${list.length}장</summary>
+    <div class="img-strip">
+      ${list
+        .map((im) => {
+          const src = im.thumbUrl || im.url;
+          return `<div class="thumb-item rejected">
+            <img class="previewable" src="${esc(src)}" data-preview-src="${esc(im.url)}" data-preview-meta="${esc(`${im.reason} · ${imageMeta(im)}`)}" data-lb-single="${esc(im.url)}" data-lb-title="${esc(`${b.circleName} — ${im.reason}`)}" data-lb-url="${esc(im.sourceUrl || im.url)}" loading="lazy" alt="${esc(im.title || '')}" />
+            <div class="thumb-reason">${esc(im.reason)}</div>
+            <div class="thumb-meta">
+              <span>${esc(im.source)}</span>
+              <button class="thumb-btn" data-restore-img="${esc(b.id)}" data-url="${esc(im.url)}" title="거르기가 틀렸을 때 채택으로 되돌립니다">인포 맞음</button>
+            </div>
+          </div>`;
+        })
+        .join('')}
+    </div>
+  </details>`;
+}
+
+async function restoreFilteredImage(boothId, url) {
+  const b = await getBooth(boothId);
+  const im = (b?.filtered || []).find((f) => f.url === url);
+  if (!im) return;
+  const { reason, ...image } = im;
+  b.filtered = b.filtered.filter((f) => f.url !== url);
+  b.images = [{ ...image, approved: true, decided: true, confidence: 'high' }, ...(b.images || []).filter((i) => i.url !== url)];
+  b.status = 'found';
+  b.needsPrompt = false;
+  await putBooth(b);
+  await reloadData();
+}
+
 async function toggleBoothImageApproval(boothId, idx) {
   const b = await getBooth(boothId);
   if (!b || !b.images?.[idx]) return;
   b.images[idx].approved = b.images[idx].approved === true ? false : true;
+  b.images[idx].decided = true; // the info filter leaves the user's own choices alone
   const hasApproved = b.images.some((i) => i.approved === true);
   if (hasApproved) {
     b.status = 'found';
@@ -469,7 +519,7 @@ function bindPreviewAndLightbox(root) {
           imgIdx: idx,
           src: cachedImages.get(im.url) || im.url || im.thumbUrl,
           title: `${b.circleName}${b.space ? ` (${b.space})` : ''}`,
-          sub: `${im.source}${im.score ? ` · ${im.score}점` : ''}${im.title ? ` · ${im.title}` : ''}${im.caption ? ` — ${im.caption}` : ''}`,
+          sub: `${imageMeta(im)}${im.caption ? ` — ${im.caption}` : ''}`,
           sourceUrl: im.sourceUrl || im.url,
           approved: im.approved === true
         }));
@@ -520,6 +570,7 @@ function renderLightboxFrame() {
 
 function applyRunState(state) {
   el('collectBtn').disabled = state.running;
+  el('refilterBtn').disabled = state.running;
   el('stopBtn').style.display = state.running ? 'inline-flex' : 'none';
   el('progressBar').style.display = state.running ? 'block' : 'none';
   if (state.running) {
@@ -593,6 +644,17 @@ function bindEvents() {
     }
     await putManyBooths(all);
     await reloadData();
+  };
+
+  // Run the info filter over what is already collected
+  el('refilterBtn').onclick = async () => {
+    settings = await getSettings();
+    const code = settings.eventCode || '행사 코드 없음';
+    if (!confirm(`지금까지 모은 이미지를 다시 확인해, 제목에 お品書き나 ${code} 표기가 없거나 인포 양식이 아닌 것을 뺍니다.\n\n직접 채택·추가했거나 동그라미를 친 이미지는 그대로 둡니다. 뺀 이미지는 부스 카드의 [걸러낸 이미지]에서 되돌릴 수 있습니다.`)) return;
+    const res = await chrome.runtime.sendMessage({ type: 'REFILTER_IMAGES' });
+    alert(res?.ok
+      ? `${res.removed}장을 걸러냈습니다.${res.restored ? ` 전에 걸렀던 ${res.restored}장은 되살렸습니다.` : ''}`
+      : res?.error || '거르기 실패');
   };
 
   // Lightbox controls
@@ -813,9 +875,10 @@ function bindEvents() {
     el('setSrcCircleMs').checked = settings.sources?.circleMs !== false;
     el('setSrcPixiv').checked = settings.sources?.pixiv !== false;
     el('setSrcX').checked = Boolean(settings.sources?.x);
-    el('setPixivRecent').value = settings.pixiv?.maxRecentWorks ?? 10;
+    el('setCheckLayout').checked = settings.filter?.checkLayout !== false;
+    el('setPixivRecent').value = settings.pixiv?.titleScanWorks ?? 48;
     el('setPixivPages').value = settings.pixiv?.maxPagesPerWork ?? 4;
-    el('setPixivMinScore').value = settings.pixiv?.minScore ?? 4;
+    el('setRecencyDays').value = settings.pixiv?.recencyDays ?? 60;
     el('setPixivDelay').value = settings.pixiv?.delayMs ?? 750;
     el('setPixivOrig').checked = Boolean(settings.pixiv?.preferOriginal);
     el('setXMaxImages').value = settings.x?.maxImagesPerBooth ?? 4;
@@ -837,10 +900,11 @@ function bindEvents() {
         pixiv: el('setSrcPixiv').checked,
         x: el('setSrcX').checked
       },
+      filter: { checkLayout: el('setCheckLayout').checked },
       pixiv: {
-        maxRecentWorks: Number(el('setPixivRecent').value) || 10,
+        titleScanWorks: Number(el('setPixivRecent').value) || 48,
         maxPagesPerWork: Number(el('setPixivPages').value) || 4,
-        minScore: Number(el('setPixivMinScore').value) || 4,
+        recencyDays: Number(el('setRecencyDays').value) || 60,
         delayMs: Number(el('setPixivDelay').value) || 750,
         preferOriginal: el('setPixivOrig').checked
       },

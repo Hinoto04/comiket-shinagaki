@@ -238,6 +238,14 @@ main { padding: 0 20px 24px; }
 .thumb-btn:hover { border-color: #60a5fa; }
 .thumb-btn.on { background: rgba(16,185,129,0.28); border-color: #10b981; color: #6ee7b7; }
 
+/* Images the info filter took out */
+.filtered { border-top: 1px solid var(--border); }
+.filtered summary { padding: 7px 12px; font-size: 0.74rem; color: var(--muted); cursor: pointer; }
+.filtered summary:hover { color: #e2e8f0; }
+.filtered .img-strip { padding-top: 0; }
+.filtered .thumb-item { opacity: 0.85; }
+.thumb-reason { padding: 4px 5px 0; font-size: 0.66rem; line-height: 1.35; color: #cbd5e1; }
+
 /* View Mode Switcher */
 .mode-switch {
   display: inline-flex;
