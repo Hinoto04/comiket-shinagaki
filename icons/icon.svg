@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="52%" stop-color="#4F46E5"/>
+      <stop offset="100%" stop-color="#7C3AED"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="28%" cy="18%" r="65%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="coral" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FB7185"/>
+      <stop offset="100%" stop-color="#F43F5E"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FDE047"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+    <linearGradient id="cardBack" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#EEF2FF"/>
+      <stop offset="100%" stop-color="#CBD5E1"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#1E1B4B" flood-opacity="0.38"/>
+    </filter>
+    <clipPath id="frontCardClip">
+      <rect x="150" y="102" width="236" height="308" rx="28"/>
+    </clipPath>
+  </defs>
+
+  <!-- Rounded app icon canvas -->
+  <rect x="24" y="24" width="464" height="464" rx="106" fill="url(#bg)"/>
+  <rect x="24" y="24" width="464" height="464" rx="106" fill="url(#glow)"/>
+  <rect x="26" y="26" width="460" height="460" rx="104" fill="none" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="4"/>
+
+  <!-- Back fanned card -->
+  <g transform="rotate(-11 236 270)" filter="url(#shadow)">
+    <rect x="116" y="114" width="222" height="292" rx="26" fill="url(#cardBack)"/>
+    <rect x="116" y="114" width="222" height="58" rx="26" fill="#93C5FD" fill-opacity="0.65"/>
+  </g>
+
+  <!-- Front shinagaki card -->
+  <g filter="url(#shadow)">
+    <rect x="150" y="102" width="236" height="308" rx="28" fill="#FFFFFF"/>
+    <g clip-path="url(#frontCardClip)">
+      <!-- Header bar -->
+      <rect x="150" y="102" width="236" height="72" fill="url(#coral)"/>
+      <!-- Subtle header dots -->
+      <circle cx="188" cy="138" r="10" fill="#FFFFFF" fill-opacity="0.92"/>
+      <rect x="210" y="129" width="112" height="18" rx="9" fill="#FFFFFF" fill-opacity="0.88"/>
+      <!-- Bookmark ribbon -->
+      <path d="M332 102 H364 V196 L348 182 L332 196 Z" fill="#FDE047"/>
+    </g>
+
+    <!-- Minimalist shinagaki item rows + price pills -->
+    <rect x="182" y="210" width="112" height="22" rx="11" fill="#334155"/>
+    <rect x="308" y="210" width="48" height="22" rx="11" fill="#3B82F6"/>
+
+    <rect x="182" y="256" width="96" height="22" rx="11" fill="#475569"/>
+    <rect x="292" y="256" width="64" height="22" rx="11" fill="#8B5CF6"/>
+
+    <rect x="182" y="302" width="118" height="22" rx="11" fill="#64748B"/>
+    <rect x="314" y="302" width="42" height="22" rx="11" fill="#F43F5E"/>
+
+    <!-- Bottom divider / checkmark bar -->
+    <rect x="182" y="352" width="174" height="12" rx="6" fill="#E2E8F0"/>
+    <rect x="182" y="352" width="102" height="12" rx="6" fill="#10B981"/>
+  </g>
+
+  <!-- Floating golden sparkle badge (bottom-right) -->
+  <g filter="url(#shadow)">
+    <circle cx="384" cy="382" r="56" fill="url(#gold)"/>
+    <circle cx="384" cy="382" r="46" fill="none" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="4"/>
+    <path d="M384 344 C387 368, 398 379, 422 382 C398 385, 387 396, 384 420 C381 396, 370 385, 346 382 C370 379, 381 368, 384 344 Z" fill="#FFFFFF"/>
+  </g>
+</svg>
