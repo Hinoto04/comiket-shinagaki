@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Comiket Shinagaki Collector — 대시보드</title>
+  <link rel="stylesheet" href="dashboard.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="../icons/icon48.png" width="32" height="32" alt="icon" />
+      <div>
+        <h1>Comiket Shinagaki Collector</h1>
+        <p class="sub">circle.ms 즐겨찾기 → 시나가키 수집(circle.ms · pixiv · X) → 오프라인 HTML &amp; Gemini 프롬프트</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button id="scanOpenTabBtn" class="btn">📥 circle.ms 탭 스캔</button>
+      <button id="importBtn" class="btn">📂 CSV / URL 가져오기</button>
+      <button id="collectBtn" class="btn primary">🚀 시나가키 수집 시작</button>
+      <button id="stopBtn" class="btn danger" style="display:none;">⏹ 중단</button>
+      <button id="promptBtn" class="btn ai">🤖 Gemini 프롬프트</button>
+      <button id="plannerBtn" class="btn primary">🛒 살 것 고르기 · 동선</button>
+      <button id="exportBtn" class="btn success">📄 HTML 내보내기</button>
+      <button id="settingsBtn" class="btn">⚙️ 설정</button>
+    </div>
+  </header>
+
+  <section class="progress-bar" id="progressBar" style="display:none;">
+    <div class="prog-info">
+      <span id="progText">준비 중...</span>
+      <span id="progCount">0 / 0</span>
+    </div>
+    <div class="prog-track"><div class="prog-fill" id="progFill"></div></div>
+  </section>
+
+  <section class="summary-strip">
+    <div class="stat-card"><strong id="stTotal">0</strong><span>전체 부스</span></div>
+    <div class="stat-card ok"><strong id="stFound">0</strong><span>확보 완료</span></div>
+    <div class="stat-card ai"><strong id="stManual">0</strong><span>Gemini/수동</span></div>
+    <div class="stat-card warn"><strong id="stCand">0</strong><span>후보(검토)</span></div>
+    <div class="stat-card bad"><strong id="stMiss">0</strong><span>미확인/오류</span></div>
+    <div class="stat-card"><strong id="stCache">0</strong><span>캐시된 이미지</span></div>
+  </section>
+
+  <section class="toolbar">
+    <div class="mode-switch">
+      <button id="modeReviewBtn" class="mode-btn active">🛠️ 후보 검토</button>
+      <button id="modeViewBtn" class="mode-btn">📖 채택된 인포 모아보기</button>
+    </div>
+    <div class="tabs" id="dayTabs"></div>
+    <div class="filters">
+      <input type="search" id="searchInput" placeholder="서클명, 작가, 위치, 메모 검색..." />
+      <select id="statusFilter">
+        <option value="all">상태: 전체</option>
+        <option value="found">확보(채택있음)</option>
+        <option value="candidate">후보(미채택)</option>
+        <option value="missing">미확인/오류</option>
+        <option value="manual">Gemini/수동</option>
+        <option value="pending">대기</option>
+        <option value="prompt">Gemini 프롬프트 대상</option>
+      </select>
+      <button id="unapproveAllBtn" class="btn small" title="기존 자동 채택된 이미지를 모두 미채택(후보)으로 되돌립니다">전체 미채택 초기화</button>
+      <button id="cacheBtn" class="btn small">💾 이미지 오프라인 캐시</button>
+    </div>
+  </section>
+
+  <section class="viewer-stats" id="viewerStats" style="display:none;"></section>
+
+  <main>
+    <div class="booth-grid" id="boothGrid"></div>
+    <div class="viewer-grid" id="viewerGrid" style="display:none;"></div>
+    <div class="empty-box" id="emptyBox" style="display:none;">
+      <h3>아직 등록된 부스가 없습니다</h3>
+      <p>
+        1) Chrome에서 <code>webcatalog.circle.ms</code> 즐겨찾기 페이지를 연 뒤 상단 <strong>[circle.ms 탭 스캔]</strong>을 누르거나,<br />
+        2) <strong>[CSV / URL 가져오기]</strong>로 Gold CSV 또는 부스 URL 목록을 붙여넣어 시작하세요.
+      </p>
+    </div>
+  </main>
+
+  <!-- Floating Hover Preview -->
+  <div id="hoverPreview" class="hover-preview" aria-hidden="true">
+    <img id="hoverPreviewImg" alt="preview" />
+    <div id="hoverPreviewMeta" class="hover-preview-meta"></div>
+  </div>
+
+  <!-- In-page Lightbox Modal -->
+  <div class="modal lightbox-modal" id="lightboxModal">
+    <div class="lightbox-inner">
+      <img id="lbImg" class="lightbox-img" alt="Shinagaki preview" />
+      <div class="lightbox-bar">
+        <button class="btn small" id="lbPrev">← 이전</button>
+        <span id="lbCaption" class="lb-caption"></span>
+        <button class="btn small primary" id="lbToggleApprove" style="display:none;">채택</button>
+        <a class="btn small" id="lbSource" target="_blank" rel="noopener">원본 사이트 ↗</a>
+        <button class="btn small" id="lbNext">다음 →</button>
+        <button class="btn small" id="lbClose">닫기 (Esc)</button>
+      </div>
+      <div id="lbSub" class="lb-sub"></div>
+    </div>
+  </div>
+
+  <section class="log-panel">
+    <div class="log-head">
+      <strong>실시간 로그</strong>
+      <div>
+        <button id="clearLogBtn" class="btn small">로그 지우기</button>
+        <button id="toggleLogBtn" class="btn small">접기/펼치기</button>
+      </div>
+    </div>
+    <div class="log-body" id="logBody"></div>
+  </section>
+
+  <!-- Modal: Import CSV / URLs -->
+  <div class="modal" id="importModal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>CSV / URL 목록 가져오기</h2>
+        <button class="btn small" data-close="importModal">닫기</button>
+      </div>
+      <p class="hint">
+        • circle.ms Gold CSV 파일(Shift-JIS / UTF-8 자동 감지)을 선택하거나<br />
+        • 아래에 <code>circle.ms/Circle/...</code> URL 목록 또는 <code>일차, 위치, 서클명, X주소</code> 줄 목록을 붙여넣으세요.
+      </p>
+      <input type="file" id="importFile" accept=".csv,.tsv,.txt" />
+      <textarea id="importText" rows="10" placeholder="https://webcatalog.circle.ms/Circle/12345678&#10;또는&#10;1일차, 東ア-01a, 서클명, https://x.com/handle"></textarea>
+      <div class="modal-foot">
+        <button id="runImportBtn" class="btn primary">가져오기 실행</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Gemini Prompt Generator & JSON Importer -->
+  <div class="modal" id="promptModal">
+    <div class="modal-card wide">
+      <div class="modal-head">
+        <h2>🤖 Gemini 탐색 프롬프트 생성기 &amp; 응답 가져오기</h2>
+        <button class="btn small" data-close="promptModal">닫기</button>
+      </div>
+      <div class="prompt-tabs">
+        <button class="tab active" id="pTabGen">프롬프트 생성</button>
+        <button class="tab" id="pTabImport">Gemini 응답(JSON) 반영</button>
+      </div>
+
+      <div id="pGenPane">
+        <div class="inline-controls">
+          <label>언어
+            <select id="pLang">
+              <option value="ko">한국어</option>
+              <option value="ja">日本語</option>
+              <option value="en">English</option>
+            </select>
+          </label>
+          <label>배치 크기
+            <input type="number" id="pBatchSize" min="1" max="40" value="10" style="width:70px;" />
+          </label>
+          <label class="chk"><input type="checkbox" id="pOnlyUnresolved" checked /> 미확인/후보만</label>
+          <label class="chk"><input type="checkbox" id="pIncludeJson" checked /> JSON 반환 요청 포함</label>
+          <button id="regenPromptBtn" class="btn small">재생성</button>
+        </div>
+        <div id="promptBatches"></div>
+      </div>
+
+      <div id="pImportPane" style="display:none;">
+        <p class="hint">Gemini가 출력한 JSON 코드 블록(또는 전체 답변)을 그대로 붙여넣으면 품목·가격·출처 URL·이미지 URL을 각 부스에 자동 반영합니다.</p>
+        <textarea id="geminiJsonInput" rows="12" placeholder='```json&#10;[ { "id": "12345", "status": "found", "items": [ ... ], "sourceUrl": "..." } ]&#10;```'></textarea>
+        <div class="modal-foot">
+          <span id="geminiImportMsg" class="hint"></span>
+          <button id="applyGeminiJsonBtn" class="btn primary">부스 데이터에 반영</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Settings -->
+  <div class="modal" id="settingsModal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>⚙️ 수집 및 내보내기 설정</h2>
+        <button class="btn small" data-close="settingsModal">닫기</button>
+      </div>
+      <div class="settings-grid">
+        <label>행사 코드 (검색/점수용)
+          <input type="text" id="setEventCode" placeholder="예: C107" />
+        </label>
+        <label>HTML 보고서 제목
+          <input type="text" id="setEventTitle" placeholder="예: C107 부스 인포 모음" />
+        </label>
+        <fieldset>
+          <legend>수집 소스</legend>
+          <label class="chk"><input type="checkbox" id="setSrcCircleMs" /> circle.ms 부스 상세 &amp; 공지 이미지 수집</label>
+          <label class="chk"><input type="checkbox" id="setSrcPixiv" /> pixiv 최근 작품에서 お品書き 탐색</label>
+          <label class="chk"><input type="checkbox" id="setSrcX" /> X(Twitter) 탐색 (로그인된 브라우저 탭 재사용, 느림/차단 시 자동 중단)</label>
+        </fieldset>
+        <fieldset>
+          <legend>pixiv 세부 설정</legend>
+          <div class="two-col">
+            <label>최근 작품 확인 수 <input type="number" id="setPixivRecent" min="3" max="30" /></label>
+            <label>최대 페이지/작품 <input type="number" id="setPixivPages" min="1" max="10" /></label>
+            <label>최소 점수 기준 <input type="number" id="setPixivMinScore" min="1" max="15" step="0.5" /></label>
+            <label>요청 간격(ms) <input type="number" id="setPixivDelay" min="300" max="5000" step="100" /></label>
+          </div>
+          <label class="chk"><input type="checkbox" id="setPixivOrig" /> 원본 해상도 우선 사용 (용량 커짐)</label>
+        </fieldset>
+        <fieldset>
+          <legend>X(Twitter) 세부 설정</legend>
+          <div class="two-col">
+            <label>최대 이미지/부스 <input type="number" id="setXMaxImages" min="1" max="8" /></label>
+            <label>요청 간격(ms) <input type="number" id="setXDelay" min="2000" max="15000" step="500" /></label>
+          </div>
+          <label class="chk"><input type="checkbox" id="setXSearchQuery" /> 키워드 검색 쿼리 사용 (더 정확함)</label>
+          <label class="chk"><input type="checkbox" id="setXOnlyIfMissing" /> circle.ms/pixiv에서 못 찾은 부스만 X 탐색</label>
+        </fieldset>
+        <fieldset>
+          <legend>HTML 이미지 임베드</legend>
+          <label class="chk"><input type="checkbox" id="setEmbedHtml" /> 이미지를 Base64로 HTML에 직접 포함 (모바일 오프라인 열람 가능)</label>
+          <div class="two-col">
+            <label>최대 가로폭(px) <input type="number" id="setImgMaxWidth" min="600" max="3000" step="100" /></label>
+            <label>JPEG 품질(0.5~0.95) <input type="number" id="setImgQuality" min="0.5" max="0.95" step="0.02" /></label>
+          </div>
+        </fieldset>
+      </div>
+      <div class="modal-foot space-between">
+        <button id="clearAllDataBtn" class="btn danger small">전체 데이터 초기화</button>
+        <button id="saveSettingsBtn" class="btn primary">설정 저장</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Add Manual Image / Edit Booth -->
+  <div class="modal" id="editModal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="editTitle">부스 편집</h2>
+        <button class="btn small" data-close="editModal">닫기</button>
+      </div>
+      <div class="settings-grid">
+        <div class="two-col">
+          <label>일차 <input type="text" id="edDay" placeholder="1일차" /></label>
+          <label>부스 위치 <input type="text" id="edSpace" placeholder="東ア-01a" /></label>
+        </div>
+        <label>서클명 <input type="text" id="edName" /></label>
+        <label>작가명 <input type="text" id="edAuthor" /></label>
+        <label>circle.ms URL <input type="text" id="edCircleUrl" /></label>
+        <label>X 링크 (줄바꿈 구분) <textarea id="edXLinks" rows="2"></textarea></label>
+        <label>pixiv 링크 (줄바꿈 구분) <textarea id="edPixivLinks" rows="2"></textarea></label>
+        <label>메모 <textarea id="edMemo" rows="2"></textarea></label>
+        <fieldset>
+          <legend>수동 시나가키 이미지 추가</legend>
+          <label>이미지 URL 추가 <input type="text" id="edManualImgUrl" placeholder="https://..." /></label>
+          <label>또는 로컬 이미지/스크린샷 업로드 <input type="file" id="edManualImgFile" accept="image/*" /></label>
+        </fieldset>
+      </div>
+      <div class="modal-foot space-between">
+        <button id="deleteBoothBtn" class="btn danger small">부스 삭제</button>
+        <button id="saveBoothBtn" class="btn primary">저장</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="dashboard.js"></script>
+</body>
+</html>

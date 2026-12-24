@@ -1,0 +1,73 @@
+{
+  "manifest_version": 3,
+  "name": "Comiket Shinagaki Collector (코미케 시나가키 수집기)",
+  "version": "1.0.0",
+  "description": "circle.ms의 일차별 즐겨찾기 부스 인포(お品書き) 이미지를 circle.ms, pixiv, X에서 모아 단일 HTML로 정리하고, 미수집 부스는 Gemini 탐색용 프롬프트로 만들어주는 확장 프로그램입니다.",
+  "permissions": [
+    "storage",
+    "unlimitedStorage",
+    "tabs",
+    "activeTab",
+    "scripting",
+    "offscreen",
+    "declarativeNetRequest",
+    "downloads"
+  ],
+  "host_permissions": [
+    "https://webcatalog.circle.ms/*",
+    "https://webcatalog-free.circle.ms/*",
+    "https://myportal.circle.ms/*",
+    "https://*.circle.ms/*",
+    "https://www.pixiv.net/*",
+    "https://i.pximg.net/*",
+    "https://x.com/*",
+    "https://twitter.com/*",
+    "https://pbs.twimg.com/*"
+  ],
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "pixiv_referer",
+        "enabled": true,
+        "path": "rules/pixiv-referer.json"
+      }
+    ]
+  },
+  "background": {
+    "service_worker": "background/service-worker.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://webcatalog.circle.ms/*",
+        "https://webcatalog-free.circle.ms/*",
+        "https://myportal.circle.ms/*"
+      ],
+      "js": ["content/circle-ms.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://x.com/*",
+        "https://twitter.com/*"
+      ],
+      "js": ["content/x.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "ui/popup.html",
+    "default_title": "Comiket Shinagaki Collector",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

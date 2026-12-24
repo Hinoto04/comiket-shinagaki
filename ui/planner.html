@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>살 것 고르기 · 동선 — Comiket Shinagaki Collector</title>
+  <link rel="stylesheet" href="dashboard.css" />
+  <link rel="stylesheet" href="planner.css" />
+</head>
+<body style="padding-bottom:40px;">
+  <header class="topbar">
+    <div class="brand">
+      <img src="../icons/icon48.png" width="32" height="32" alt="" />
+      <h1>살 것 고르기 · 동선</h1>
+    </div>
+    <nav class="tabs" id="viewTabs" aria-label="보기 전환">
+      <button class="tab" data-view="gallery">⭕ 살 것 고르기</button>
+      <button class="tab" data-view="route">🗺️ 동선</button>
+    </nav>
+    <div class="top-actions">
+      <button id="reloadBtn" class="btn" hidden>🔄 새로 수집된 인포 불러오기</button>
+      <button id="exportBtn" class="btn success">📄 현장용 HTML 내보내기</button>
+      <a class="btn" href="dashboard.html">🗂️ 대시보드</a>
+    </div>
+  </header>
+  <main id="planner" style="padding-top:16px;"></main>
+  <script src="../lib/venue-route.js"></script>
+  <script src="planner-app.js"></script>
+  <script type="module" src="planner.js"></script>
+</body>
+</html>

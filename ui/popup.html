@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <title>Comiket Shinagaki Collector</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="container">
+    <header>
+      <img src="../icons/icon48.png" alt="icon" width="28" height="28" />
+      <div>
+        <h1>시나가키 수집기</h1>
+        <p class="sub">circle.ms · pixiv · X → HTML</p>
+      </div>
+    </header>
+
+    <div class="stats" id="stats">
+      <div class="stat"><span id="sTotal">0</span><small>전체</small></div>
+      <div class="stat ok"><span id="sFound">0</span><small>확보</small></div>
+      <div class="stat warn"><span id="sCand">0</span><small>후보</small></div>
+      <div class="stat bad"><span id="sMiss">0</span><small>미확인</small></div>
+    </div>
+
+    <div class="status-box" id="tabStatus">현재 탭 확인 중...</div>
+
+    <div class="actions">
+      <button id="scanTabBtn" class="btn primary">📥 현재 circle.ms 탭 스캔</button>
+      <button id="startBtn" class="btn">🚀 미수집 부스 자동 수집</button>
+      <button id="plannerBtn" class="btn">🛒 살 것 고르기 · 동선</button>
+      <button id="exportBtn" class="btn">📄 HTML 파일 내보내기</button>
+      <button id="dashboardBtn" class="btn outline">🗂️ 대시보드 / 편집기 열기</button>
+    </div>
+
+    <p class="msg" id="msg"></p>
+  </div>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>
