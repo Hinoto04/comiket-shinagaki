@@ -70,7 +70,7 @@ function extractSpace(text) {
     const num = m[3] || '';
     const side = (m[4] || '').toLowerCase();
     if (!block || blockWords.test(block)) continue;
-    if (/^(?:day|am|pm|id|no|to|in|on|at|of|by|c1|p)$/i.test(block)) continue;
+    if (/^(?:day|am|pm|id|no|to|in|on|at|of|by|c1)$/i.test(block)) continue;
     const paddedNum = num.length === 1 ? `0${num}` : num;
     const sep = /\d$/.test(hall) && /^[A-Za-zぁ-んァ-ン一-龥]/.test(block) ? ' ' : '';
     return `${hall}${sep}${block}-${paddedNum}${side}`;

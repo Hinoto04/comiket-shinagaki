@@ -147,7 +147,7 @@
       const side = (m[4] || '').toLowerCase();
       if (!block || blockWords.test(block)) continue;
       // Avoid matching "東1 2026" or "東ア" without proper separator when block is clearly a Latin word like "Day"
-      if (/^(?:day|am|pm|id|no|to|in|on|at|of|by|c1|p)$/i.test(block)) continue;
+      if (/^(?:day|am|pm|id|no|to|in|on|at|of|by|c1)$/i.test(block)) continue;
       // Format cleanly: keep hall + space readable (e.g. "東4 A-01a" or "東ア-01a")
       const paddedNum = num.length === 1 ? `0${num}` : num;
       const sep = /\d$/.test(hall) && /^[A-Za-zぁ-んァ-ン一-龥]/.test(block) ? ' ' : '';
