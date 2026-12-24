@@ -32,7 +32,8 @@
   /**
    * opts: {
    *   booths:   [{ id, circleName, authorName, day, hall, space, colorHex, circleUrl, cut, items, images:[{ key, title, source, sourceUrl }] }],
-   *   plans:    { [boothId]: { checked, auto, pin, marks: { [imageKey]: [{ x, y, rx, ry, ar }] }, updatedAt } },
+   *   plans:    { [boothId]: { checked, auto, pin, buy, marks: { [imageKey]: [{ x, y, rx, ry, ar }] }, updatedAt } },
+   *             buy = what to purchase, one item per line
    *   prefs:    { day, zoneOrder: [], reversed: [] },
    *   eventCode, resolveSrc(key) → string|Promise<string>, savePlan(id, plan), savePrefs(prefs),
    *   getVisited(id), setVisited(id, bool), getMemo(id), notices: [Node|string], galleryNotice() → string, onChange()
@@ -78,21 +79,28 @@
         if (!on) p.pin = 0;
       });
     }
+    // Circling or writing an item checks the booth; removing all of them undoes only that automatic check.
+    function autoCheck(p) {
+      const any = Boolean(p.buy?.trim()) || Object.values(p.marks).some((m) => m.length);
+      if (any && !p.checked) {
+        p.checked = true;
+        p.auto = true;
+      } else if (!any && p.auto) {
+        p.checked = false;
+        p.auto = false;
+        p.pin = 0;
+      }
+    }
     function setMarks(id, key, marks) {
       updatePlan(id, (p) => {
         if (marks.length) p.marks[key] = marks;
         else delete p.marks[key];
-        const any = Object.values(p.marks).some((m) => m.length);
-        if (any && !p.checked) {
-          p.checked = true;
-          p.auto = true;
-        } else if (!any && p.auto) {
-          p.checked = false;
-          p.auto = false;
-          p.pin = 0;
-        }
+        autoCheck(p);
       });
     }
+    const buyOf = (b) => plans[b.id]?.buy || '';
+    const buyLines = (b) => buyOf(b).split('\n').map((l) => l.trim()).filter(Boolean);
+    const itemText = (it) => `${it.name}${it.price ? ` ¥${Number(it.price).toLocaleString()}` : ''}`;
 
     // ---------- images ----------
     const srcCache = new Map();
@@ -131,24 +139,45 @@
     }
     const overlay = (marks) => s('svg', { class: 'pl-overlay', viewBox: '0 0 1 1', preserveAspectRatio: 'none' }, ellipses(marks));
 
-    /** Cut-out of the circled part, so the route list shows exactly what to buy. */
-    function crop(b, im, mark, height, onclick) {
+    /** Area around a circle, wide enough to keep the caption/price printed next to the item. */
+    function cropBox(mark, height) {
       const rw = clamp(mark.rx * 2.8, 0.08, 1);
       const rh = clamp(mark.ry * 2.7, 0.05, 1);
-      const x0 = clamp(mark.x - rw / 2, 0, 1 - rw);
-      const y0 = clamp(mark.y - rh / 2, 0, 1 - rh);
       const aspect = (rw * (mark.ar || 0.7)) / rh;
       const w = Math.min(height * aspect, height * 2.4);
-      const hh = w / aspect;
+      return { rw, rh, x0: clamp(mark.x - rw / 2, 0, 1 - rw), y0: clamp(mark.y - rh / 2, 0, 1 - rh), w, h: w / aspect };
+    }
+    /** Cut-out of the circled part, so the route list shows exactly what to buy. */
+    function crop(b, im, mark, height, onclick) {
+      const c = cropBox(mark, height);
       const img = h('img', {
         class: 'pl-crop-img',
         alt: '동그라미 친 부분',
         draggable: 'false',
-        style: `width:${w / rw}px;left:${(-x0 * w) / rw}px;top:${(-y0 * hh) / rh}px`
+        style: `width:${c.w / c.rw}px;left:${(-c.x0 * c.w) / c.rw}px;top:${(-c.y0 * c.h) / c.rh}px`
       });
       img.dataset.key = im.key;
       loadInto(img);
-      return h('button', { type: 'button', class: 'pl-crop', style: `width:${w}px;height:${hh}px`, title: '인포에서 보기', onclick }, img);
+      return h('button', { type: 'button', class: 'pl-crop', style: `width:${c.w}px;height:${c.h}px`, title: '인포에서 보기', onclick }, img);
+    }
+    /** Same cut-out as a small canvas: the PDF then carries only that part, not the full-size info. */
+    function cropCanvas(im, mark, height, pending) {
+      const c = cropBox(mark, height);
+      const canvas = h('canvas', { class: 'pl-doc-crop', width: Math.round(c.w * 3), height: Math.round(c.h * 3), style: `width:${c.w}px;height:${c.h}px` });
+      pending.push(
+        resolve(im.key)
+          .then((src) => {
+            const img = new Image();
+            img.src = src;
+            return img.decode().then(() => img);
+          })
+          .then((img) => {
+            const [nw, nh] = [img.naturalWidth, img.naturalHeight];
+            canvas.getContext('2d').drawImage(img, c.x0 * nw, c.y0 * nh, c.rw * nw, c.rh * nh, 0, 0, canvas.width, canvas.height);
+          })
+          .catch(() => canvas.replaceWith(h('span', { class: 'pl-doc-nocrop' }, '그림을 불러오지 못함')))
+      );
+      return canvas;
     }
 
     // ---------- shared bits ----------
@@ -157,6 +186,60 @@
       const input = h('input', { type: 'checkbox', checked: isChecked(b) });
       input.addEventListener('change', () => setChecked(b.id, input.checked));
       return h('label', { class: `pl-check ${cls}` }, input, h('span', null, '살 것 있음'));
+    }
+    /**
+     * "What to buy" box, one item per line. Items already known for the booth can be added with a tap.
+     * keepChecked: in the route list a booth must not vanish just because its text was cleared.
+     */
+    function buyField(b, { keepChecked = false, onEdit } = {}) {
+      const input = h('textarea', { class: 'pl-buy', rows: 1, placeholder: '살 물건 적기 (한 줄에 하나씩)', 'aria-label': `${b.circleName}에서 살 물건` });
+      const quick = h('div', { class: 'pl-quick' });
+      const grow = () => {
+        input.style.height = 'auto';
+        if (input.scrollHeight) input.style.height = `${input.scrollHeight + 2}px`;
+      };
+      const drawQuick = () => {
+        const have = new Set(buyLines(b));
+        quick.replaceChildren(
+          ...(b.items || [])
+            .map(itemText)
+            .filter((t) => !have.has(t))
+            .map((t) => h('button', { type: 'button', class: 'pl-quick-btn', title: '살 물건에 넣기', onclick: () => write([...buyLines(b), t].join('\n')) }, `+ ${t}`))
+        );
+      };
+      const save = (text) => {
+        updatePlan(b.id, (p) => {
+          p.buy = text;
+          if (text.trim()) autoCheck(p);
+        });
+        drawQuick();
+        onEdit?.();
+      };
+      function write(text) {
+        input.value = text;
+        grow();
+        save(text);
+      }
+      input.value = buyOf(b);
+      input.addEventListener('input', () => {
+        grow();
+        save(input.value);
+      });
+      input.addEventListener('change', () => {
+        if (keepChecked || input.value.trim() || !plans[b.id]?.auto) return;
+        updatePlan(b.id, autoCheck);
+        onEdit?.();
+      });
+      drawQuick();
+      requestAnimationFrame(grow);
+      const el = h('div', { class: 'pl-buybox' }, input, quick);
+      el.refresh = () => {
+        if (document.activeElement === input || input.value === buyOf(b)) return;
+        input.value = buyOf(b);
+        grow();
+        drawQuick();
+      };
+      return el;
     }
     function chips(list, current, onPick) {
       return list.map(([key, label, count]) =>
@@ -239,6 +322,7 @@
       const count = h('span', { class: 'pl-count' });
       const check = checkButton(b);
       const marksLabel = h('span', { class: 'pl-marks' });
+      const buy = buyField(b);
       const foot = h('div', { class: 'pl-tile-foot' }, check, marksLabel);
       const el = h('article', { class: 'pl-tile' });
       let svgHost = null;
@@ -281,7 +365,7 @@
         frame.classList.add('empty');
         const cut = b.cut ? lazyImg(b.cut, { class: 'pl-cut', alt: '서클컷' }) : null;
         cut?.addEventListener('error', () => cut.remove());
-        const items = (b.items || []).slice(0, 8).map((it) => h('li', null, `${it.name}${it.price ? ` ¥${Number(it.price).toLocaleString()}` : ''}`));
+        const items = (b.items || []).slice(0, 8).map((it) => h('li', null, itemText(it)));
         frame.append(cut || '', items.length ? h('ul', { class: 'pl-items' }, items) : h('p', null, '수집된 인포가 없습니다'));
       }
 
@@ -295,7 +379,8 @@
           h('strong', { class: 'pl-name' }, b.circleName),
           b.circleUrl ? h('a', { class: 'pl-link', href: b.circleUrl, target: '_blank', rel: 'noopener' }, 'circle.ms ↗') : null
         ),
-        foot
+        foot,
+        buy
       );
 
       function refresh() {
@@ -303,6 +388,7 @@
         el.classList.toggle('on', isChecked(b));
         check.querySelector('input').checked = isChecked(b);
         marksLabel.textContent = n ? `⭕ ${n}` : '';
+        buy.refresh();
         if (svgHost) svgHost.querySelector('.pl-overlay').replaceChildren(...ellipses(marksOf(b, b.images[idx].key)));
       }
       refresh();
@@ -315,7 +401,7 @@
         .filter((b) => inDay(b) && FILTERS[filter][1](b))
         .filter((b) => {
           if (!q) return true;
-          return [b.circleName, b.authorName, b.space, opts.getMemo?.(b.id), ...(b.items || []).map((i) => i.name)].join(' ').toLowerCase().includes(q);
+          return [b.circleName, b.authorName, b.space, buyOf(b), opts.getMemo?.(b.id), ...(b.items || []).map((i) => i.name)].join(' ').toLowerCase().includes(q);
         })
         .sort((a, b) => dayRank(a.day || '미분류') - dayRank(b.day || '미분류') || V.compareSpaces(a, b));
       observer.disconnect();
@@ -358,6 +444,7 @@
       const stage = h('div', { class: 'pl-stage' }, canvas, status);
       const title = h('div', { class: 'pl-vtitle' });
       const strip = h('div', { class: 'pl-strip' });
+      const buyRow = h('div', { class: 'pl-vbuy' });
       const undoBtn = h('button', { type: 'button', class: 'pl-btn', onclick: doUndo }, '↶ 되돌리기');
       const modeBtns = [
         ['draw', '⭕ 동그라미'],
@@ -372,6 +459,7 @@
         h('div', { class: 'pl-vbar' }, title, closeBtn),
         stage,
         strip,
+        buyRow,
         h(
           'div',
           { class: 'pl-vtools' },
@@ -485,8 +573,11 @@
         if (!last) return;
         selected = -1;
         updatePlan(list[last.pos].booth.id, (p) => {
+          // Undo is about circles: whatever was typed since then stays.
+          const { buy = '' } = p;
           for (const k of Object.keys(p)) delete p[k];
-          Object.assign(p, last.plan);
+          Object.assign(p, last.plan, { buy });
+          autoCheck(p);
         });
         if (last.pos !== pos) load(last.pos);
         else sync();
@@ -506,6 +597,7 @@
         );
         prevBtn.disabled = pos === 0;
         nextBtn.disabled = pos === list.length - 1;
+        buyRow.replaceChildren(buyField(booth, { onEdit: drawStrip }));
         canvas.style.visibility = 'hidden';
         status.hidden = false;
         status.textContent = '불러오는 중…';
@@ -658,6 +750,11 @@
       );
 
       function onKey(e) {
+        if (e.target instanceof HTMLTextAreaElement) {
+          // Arrows, delete and undo belong to the text being typed.
+          if (e.key === 'Escape' && !e.isComposing) e.target.blur();
+          return;
+        }
         if (e.key === 'Escape') close();
         else if (e.key === 'ArrowLeft') go(-1);
         else if (e.key === 'ArrowRight') go(1);
@@ -690,10 +787,12 @@
     }
 
     // ---------- route ----------
-    function mapSvg(group) {
+    function mapSvg(group, forPaper = false) {
       const { zone, stops } = group;
+      const k = forPaper ? 1.45 : 1; // paper shows the hall much smaller than the screen
       const [vx, vy, vw, vh] = zone.view;
       const g = [];
+      const letters = zone.wallNames.map(([ch, x, y]) => s('text', { x, y, class: 'pl-m-block' }, ch));
       for (const [name, x, y] of zone.halls) g.push(s('text', { x, y, class: 'pl-m-hall' }, name));
       for (const [ch, x, tpl] of zone.blocks) {
         for (const [top, bottom] of tpl.segs) {
@@ -701,13 +800,9 @@
         }
         const cur = tpl.segs[tpl.label];
         const next = tpl.segs[tpl.label + 1];
-        g.push(s('text', { x, y: next ? (cur[1] + next[0]) / 2 : cur[1] + 10, class: 'pl-m-block' }, ch));
+        letters.push(s('text', { x, y: next ? (cur[1] + next[0]) / 2 : cur[1] + 10, class: 'pl-m-block' }, ch));
       }
-      for (const [ch, runs] of Object.entries(zone.walls)) {
-        for (const [, , x1, y1, x2, y2] of runs) g.push(s('line', { x1, y1, x2, y2, class: 'pl-m-wall' }));
-        const [, , x1, y1] = runs[0];
-        g.push(s('text', { x: x1, y: y1 + 18, class: 'pl-m-block' }, ch));
-      }
+      for (const [, , x1, y1, x2, y2] of Object.values(zone.walls).flat()) g.push(s('line', { x1, y1, x2, y2, class: 'pl-m-wall' }));
       const pts = [];
       stops.forEach((stop, i) => {
         if (i > 0) {
@@ -717,23 +812,24 @@
         pts.push([stop.loc.sx, stop.loc.sy]);
       });
       if (pts.length > 1) g.push(s('polyline', { points: pts.map((p) => p.join(',')).join(' '), class: 'pl-m-path' }));
+      g.push(...letters); // above the path, so block names stay readable
 
       // Neighbouring stops on the same table row would overlap, so they share one label (e.g. "3-4").
       const nextUp = stops.find((st) => !opts.getVisited(st.booth.id));
       const groups = [];
       stops.forEach((stop) => {
         const last = groups[groups.length - 1];
-        if (last && Math.hypot(last.x - stop.loc.sx, last.y - stop.loc.sy) < 17) last.stops.push(stop);
+        if (last && Math.hypot(last.x - stop.loc.sx, last.y - stop.loc.sy) < 17 * k) last.stops.push(stop);
         else groups.push({ x: stop.loc.sx, y: stop.loc.sy, stops: [stop] });
       });
       for (const c of groups) {
         const nos = c.stops.map((st) => st.no);
         const label = nos.length > 1 ? `${nos[0]}-${nos[nos.length - 1]}` : String(nos[0]);
         const w = Math.max(19, label.length * 7 + 9);
-        const state = c.stops.includes(nextUp) ? 'next' : c.stops.every((st) => opts.getVisited(st.booth.id)) ? 'done' : '';
+        const state = forPaper ? '' : c.stops.includes(nextUp) ? 'next' : c.stops.every((st) => opts.getVisited(st.booth.id)) ? 'done' : '';
         const pin = s(
           'g',
-          { class: `pl-m-stop ${state}`, transform: `translate(${c.x} ${c.y})` },
+          { class: `pl-m-stop ${state}`, transform: `translate(${c.x} ${c.y}) scale(${k})` },
           s('title', null, c.stops.map((st) => `${st.no}. ${spaceText(st.booth)} ${st.booth.circleName}`).join('\n')),
           s('rect', { x: -w / 2, y: -9.5, width: w, height: 19, rx: 9.5 }),
           s('text', { y: 0.5 }, label)
@@ -746,7 +842,8 @@
         });
         g.push(pin);
       }
-      const svg = s('svg', { viewBox: `${vx} ${vy} ${vw} ${vh}`, class: 'pl-map', role: 'img', 'aria-label': `${group.label} 동선 지도` }, g);
+      const svg = s('svg', { viewBox: `${vx} ${vy} ${vw} ${vh}`, class: `pl-map${forPaper ? ' paper' : ''}`, role: 'img', 'aria-label': `${group.label} 동선 지도` }, g);
+      if (forPaper) return svg;
       svg.style.setProperty('--w', `${Math.round(vw * 1.15)}px`);
       return h('div', { class: 'pl-map-scroll' }, svg);
     }
@@ -765,11 +862,6 @@
         opts.setVisited(b.id, doneInput.checked);
         renderRoute();
       });
-      let detail = null;
-      if (crops.length) detail = h('div', { class: 'pl-crops' }, crops);
-      else if ((b.items || []).length) {
-        detail = h('div', { class: 'pl-stop-items' }, b.items.slice(0, 6).map((it) => `${it.name}${it.price ? ` ¥${Number(it.price).toLocaleString()}` : ''}`).join(' · '));
-      }
       return h(
         'li',
         { class: `pl-stop${done ? ' done' : ''}${stop.isNext ? ' next' : ''}`, 'data-stop': b.id },
@@ -778,7 +870,8 @@
           'div',
           { class: 'pl-stop-main' },
           h('div', { class: 'pl-stop-head' }, h('span', { class: 'pl-space' }, spaceText(b)), h('strong', null, b.circleName), b.authorName ? h('small', null, b.authorName) : null),
-          detail,
+          crops.length ? h('div', { class: 'pl-crops' }, crops) : null,
+          buyField(b, { keepChecked: true }),
           memo ? h('div', { class: 'pl-memo' }, memo) : null,
           h(
             'div',
@@ -819,9 +912,27 @@
       );
     }
 
+    /** Checked booths of one day in walking order, numbered 1..n across all halls. */
+    function routeOf(day) {
+      const today = booths.filter((b) => isChecked(b) && (b.day || '미분류') === day);
+      const byId = new Map(today.map((b) => [b.id, b]));
+      const groups = V.planRoute(
+        today.map((b) => ({ ...b, pin: plans[b.id].pin || 0 })),
+        { eventCode: opts.eventCode, zoneOrder: prefs.zoneOrder, reversed: prefs.reversed }
+      );
+      groups
+        .flatMap((g) => g.stops)
+        .forEach((st, i) => {
+          st.booth = byId.get(st.booth.id);
+          st.no = i + 1;
+        });
+      return groups;
+    }
+    const routeDays = () => days().filter((d) => booths.some((b) => isChecked(b) && (b.day || '미분류') === d));
+
     function renderRoute() {
       const picked = booths.filter(isChecked);
-      const dayList = days().filter((d) => picked.some((b) => (b.day || '미분류') === d));
+      const dayList = routeDays();
       if (!dayList.includes(prefs.day)) prefs.day = dayList[0] || '';
       const savePrefs = () => opts.savePrefs({ ...prefs });
 
@@ -839,17 +950,8 @@
         return;
       }
 
-      const today = picked.filter((b) => (b.day || '미분류') === prefs.day);
-      const groups = V.planRoute(
-        today.map((b) => ({ ...b, pin: plans[b.id].pin || 0 })),
-        { eventCode: opts.eventCode, zoneOrder: prefs.zoneOrder, reversed: prefs.reversed }
-      );
-      const byId = new Map(today.map((b) => [b.id, b]));
+      const groups = routeOf(prefs.day);
       const all = groups.flatMap((g) => g.stops);
-      all.forEach((st, i) => {
-        st.booth = byId.get(st.booth.id);
-        st.no = i + 1;
-      });
       const nextUp = all.find((st) => !opts.getVisited(st.booth.id));
       if (nextUp) nextUp.isNext = true;
       const doneCount = all.filter((st) => opts.getVisited(st.booth.id)).length;
@@ -867,7 +969,8 @@
             'div',
             { class: 'pl-summary', 'aria-live': 'polite' },
             nextUp ? `완료 ${doneCount}/${all.length} · 다음 ${spaceText(nextUp.booth)} ${nextUp.booth.circleName}` : `${all.length}곳을 모두 돌았습니다`
-          )
+          ),
+          h('button', { type: 'button', class: 'pl-btn', onclick: openDocument }, '📄 PDF 만들기')
         )
       );
 
@@ -936,6 +1039,139 @@
           sc.scrollLeft = r.left - sc.getBoundingClientRect().left - sc.clientWidth / 2;
         }
       }
+    }
+
+    // ---------- printable document (route + shopping list) ----------
+    function dayDocument(day, withCrops, pending) {
+      const groups = routeOf(day);
+      const total = groups.reduce((n, g) => n + g.stops.length, 0);
+      const heading = (part) =>
+        h('div', { class: 'pl-doc-head' }, h('h1', null, `${day} ${part}`), h('span', null, `${opts.eventCode || ''} · 부스 ${total}곳`));
+      const zoneTitle = (g) => h('h2', null, g.label, h('small', null, `${g.stops.length}곳`));
+      const box = () => h('i', { class: 'pl-doc-box' });
+
+      const routePart = h(
+        'section',
+        { class: 'pl-doc-part route' },
+        heading('동선'),
+        groups.map((g) =>
+          h(
+            'div',
+            { class: 'pl-doc-zone' },
+            h('div', { class: 'pl-doc-map' }, zoneTitle(g), g.zone ? mapSvg(g, true) : null),
+            h(
+              'ol',
+              { class: 'pl-doc-order' },
+              g.stops.map((st) => h('li', null, h('b', null, String(st.no)), h('strong', null, spaceText(st.booth)), h('span', null, st.booth.circleName)))
+            )
+          )
+        )
+      );
+
+      const buyRow = (st) => {
+        const b = st.booth;
+        const lines = buyLines(b);
+        const memo = opts.getMemo?.(b.id)?.trim();
+        const crops = withCrops ? b.images.flatMap((im) => marksOf(b, im.key).map((m) => cropCanvas(im, m, 88, pending))) : [];
+        return h(
+          'div',
+          { class: 'pl-doc-row' },
+          h('div', { class: 'pl-doc-who' }, box(), h('b', null, String(st.no)), h('div', null, h('strong', null, spaceText(b)), h('div', null, b.circleName), b.authorName ? h('small', null, b.authorName) : null)),
+          crops.length ? h('div', { class: 'pl-doc-crops' }, crops) : null,
+          h(
+            'div',
+            { class: 'pl-doc-buy' },
+            lines.length
+              ? h('ul', null, lines.map((l) => h('li', null, box(), h('span', null, l))))
+              : h('div', { class: 'pl-doc-blank' }, h('i'), h('i')),
+            memo ? h('p', null, `메모: ${memo}`) : null
+          )
+        );
+      };
+      const buyPart = h(
+        'section',
+        { class: 'pl-doc-part' },
+        heading('살 물건'),
+        groups.map((g) => h('div', { class: 'pl-doc-zone' }, zoneTitle(g), g.stops.map(buyRow)))
+      );
+      return [routePart, buyPart];
+    }
+
+    function openDocument() {
+      const dayList = routeDays();
+      if (!dayList.length || document.querySelector('.pl-print')) return;
+      const pageTitle = document.title;
+      const returnFocus = document.activeElement;
+      let scope = prefs.day;
+      let withCrops = true;
+      let pending = [];
+
+      const paper = h('div', { class: 'pl-paper' });
+      const scopeRow = h('div', { class: 'pl-group' });
+      const info = h('p', { class: 'pl-hint' });
+      const printBtn = h('button', { type: 'button', class: 'pl-btn on', onclick: print }, 'PDF로 저장 / 인쇄');
+      const cropInput = h('input', { type: 'checkbox', checked: true });
+      cropInput.addEventListener('change', () => {
+        withCrops = cropInput.checked;
+        draw();
+      });
+      const closeBtn = h('button', { type: 'button', class: 'pl-btn', onclick: close }, '닫기');
+      const el = h(
+        'div',
+        { class: 'pl-root pl-print', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'PDF 미리보기' },
+        h(
+          'div',
+          { class: 'pl-print-bar' },
+          h(
+            'div',
+            { class: 'pl-row' },
+            scopeRow,
+            h('label', { class: 'pl-check' }, cropInput, h('span', null, '동그라미 친 그림 넣기')),
+            h('div', { class: 'pl-group pl-print-actions' }, printBtn, closeBtn)
+          ),
+          info
+        ),
+        paper
+      );
+
+      function draw() {
+        const targets = scope === 'all' ? dayList : [scope];
+        pending = [];
+        scopeRow.replaceChildren(
+          ...chips([...dayList.map((d) => [d, d]), ...(dayList.length > 1 ? [['all', '전체 일차']] : [])], scope, (k) => {
+            scope = k;
+            draw();
+          })
+        );
+        paper.replaceChildren(...targets.flatMap((d) => dayDocument(d, withCrops, pending)));
+        const list = booths.filter((b) => isChecked(b) && targets.includes(b.day || '미분류'));
+        const written = list.filter((b) => buyLines(b).length).length;
+        info.textContent = `살 물건을 적은 부스 ${written}곳, 빈칸으로 둔 부스 ${list.length - written}곳. 인쇄 창이 열리면 대상(프린터)을 'PDF로 저장'으로 고르세요.`;
+        // Browsers suggest the page title as the PDF file name.
+        document.title = [opts.eventCode, '동선_살물건', scope === 'all' ? '전체' : scope].filter(Boolean).join('_');
+      }
+      async function print() {
+        printBtn.disabled = true;
+        await Promise.all(pending);
+        printBtn.disabled = false;
+        window.print();
+      }
+      function onKey(e) {
+        if (e.key === 'Escape') close();
+      }
+      function close() {
+        document.removeEventListener('keydown', onKey);
+        document.documentElement.classList.remove('pl-lock', 'pl-printing');
+        document.title = pageTitle;
+        el.remove();
+        returnFocus?.focus?.();
+      }
+
+      draw();
+      document.body.append(el);
+      document.documentElement.classList.add('pl-lock', 'pl-printing');
+      document.addEventListener('keydown', onKey);
+      printBtn.focus();
     }
 
     // ---------- public ----------
