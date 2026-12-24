@@ -641,10 +641,14 @@ function bindEvents() {
     });
     el('scanOpenTabBtn').disabled = false;
     if (res?.ok) {
+      const metaSummary =
+        res.dayFound !== undefined
+          ? `\n(일차 확인: ${res.dayFound}/${res.count}개 · 위치 확인: ${res.spaceFound}/${res.count}개)`
+          : '';
       alert(
-        res.pages > 1
+        (res.pages > 1
           ? `완료! 총 ${res.pages}페이지 / ${res.count}개 부스를 가져왔습니다.`
-          : `완료! ${res.count}개 부스를 가져왔습니다.`
+          : `완료! ${res.count}개 부스를 가져왔습니다.`) + metaSummary
       );
       await reloadData();
     } else {

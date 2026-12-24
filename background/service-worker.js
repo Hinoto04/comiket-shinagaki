@@ -172,6 +172,7 @@ async function scanCircleMsTab(tabId, followPagination = true) {
         const prev = collected.get(item.id);
         if ((!prev.circleName || prev.circleName.startsWith('부스 ')) && item.circleName && !item.circleName.startsWith('부스 ')) prev.circleName = item.circleName;
         if (!prev.space && item.space) prev.space = item.space;
+        if (!prev.hall && item.hall) prev.hall = item.hall;
         if ((!prev.dayRaw || prev.day === '미분류') && item.dayRaw) { prev.day = item.day; prev.dayRaw = item.dayRaw; }
         if (!prev.circleCutUrl && item.circleCutUrl) prev.circleCutUrl = item.circleCutUrl;
         if (!prev.colorTag && item.colorTag) prev.colorTag = item.colorTag;
@@ -370,8 +371,13 @@ async function scanCircleMsTab(tabId, followPagination = true) {
   const savedCount = await persistCollected();
 
   if (savedCount > 0) {
-    await log('info', `circle.ms 즐겨찾기 총 ${pagesScanned}페이지 / ${savedCount}개 부스를 가져왔습니다.`);
-    return { ok: true, count: savedCount, pages: pagesScanned, mode: 'favorites' };
+    const dayFound = [...collected.values()].filter((b) => b.day && b.day !== '미분류').length;
+    const spaceFound = [...collected.values()].filter((b) => b.space).length;
+    await log(
+      'info',
+      `circle.ms 즐겨찾기 총 ${pagesScanned}페이지 / ${savedCount}개 부스 수집 완료 (일차 확인: ${dayFound}/${savedCount}, 위치 확인: ${spaceFound}/${savedCount})`
+    );
+    return { ok: true, count: savedCount, pages: pagesScanned, dayFound, spaceFound, mode: 'favorites' };
   }
 
   // 0 items found — return clear reason + diagnostics so user isn't left guessing

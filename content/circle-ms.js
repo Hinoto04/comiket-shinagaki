@@ -69,34 +69,159 @@
     return (el?.textContent || '').replace(/\s+/g, ' ').trim();
   }
 
+  function normalizeHalfWidth(str) {
+    return String(str || '')
+      .replace(/\u3000/g, ' ')
+      .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+      .replace(/[Ａ-Ｚａ-ｚ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+      .replace(/[－−―–—]/g, '-')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function getElementSignalText(el) {
+    if (!el) return '';
+    const parts = [el.textContent || ''];
+    if (el.getAttribute) {
+      for (const attr of ['title', 'alt', 'aria-label', 'data-day', 'data-wday', 'data-space', 'data-hall', 'data-block']) {
+        const v = el.getAttribute(attr);
+        if (v) parts.push(v);
+      }
+    }
+    if (el.querySelectorAll) {
+      for (const child of el.querySelectorAll('[alt], [title], [data-day], [data-wday], [data-space], [data-hall], [data-block]')) {
+        for (const attr of ['alt', 'title', 'data-day', 'data-wday', 'data-space', 'data-hall', 'data-block']) {
+          const v = child.getAttribute(attr);
+          if (v) parts.push(v);
+        }
+      }
+    }
+    return normalizeHalfWidth(parts.join(' '));
+  }
+
   function extractDay(text) {
-    const s = String(text || '');
-    const m = s.match(/([1-4１-４])\s*(?:日目|일차)/);
-    if (m) return `${m[1].replace(/[１-４]/g, (c) => String(c.charCodeAt(0) - 0xfee0))}일차`;
-    if (/(?:^|[\s(（\[【])土(?:曜日)?(?:$|[\s)）\]】])/.test(s)) return '1일차';
-    if (/(?:^|[\s(（\[【])日(?:曜日)?(?:$|[\s)）\]】])/.test(s)) return '2일차';
-    if (/(?:^|[\s(（\[【])月(?:曜日)?(?:$|[\s)）\]】])/.test(s)) return '3일차';
-    // 火/水/木 (C107, C109): only when written as a weekday cell or right before the space, so that the
-    // event period in page headers ("12月29日(火)～31日(木)") is not mistaken for the booth's day.
-    const wd = s
-      .replace(/[(（][月火水木金土日][)）]\s*[～〜~–-]\s*[^)）]*[(（][月火水木金土日][)）]/g, ' ')
-      .match(/(?:^|\s)([火水木])曜日(?=\s|$)|(?:^|[\s(（\[【])([火水木])(?:曜日)?[)）\]】]?\s*(?=$|[東西南](?!京))/);
-    if (wd) return { 火: '1일차', 水: '2일차', 木: '3일차' }[wd[1] || wd[2]];
-    const dayM = s.match(/\bDay\s*([1-4])\b/i);
+    const s = normalizeHalfWidth(text);
+    if (!s) return '';
+    const m = s.match(/([1-4])\s*(?:日目|일차)/);
+    if (m) return `${m[1]}일차`;
+    const dayM = s.match(/\bDay\s*[-_]?\s*([1-4])\b/i);
     if (dayM) return `${dayM[1]}일차`;
+    // Remove date ranges like "12月29日(火)～31日(木)" so header period text doesn't pollute day detection
+    const stripped = s.replace(/[(（][月火水木金土日][)）]\s*[～〜~–-]\s*[^)）]*[(（][月火水木金土日][)）]/g, ' ');
+    if (/(?:^|[\s(（\[【/・])土(?:曜(?:日)?)?(?:$|[\s)）\]】/・]|[東西南北](?!京))/.test(stripped)) return '1일차';
+    if (/(?:^|[\s(（\[【/・])日(?:曜(?:日)?)?(?:$|[\s)）\]】/・]|[東西南北](?!京))/.test(stripped)) return '2일차';
+    if (/(?:^|[\s(（\[【/・])月(?:曜(?:日)?)?(?:$|[\s)）\]】/・]|[東西南北](?!京))/.test(stripped)) return '3일차';
+    const wd = stripped.match(/(?:^|[\s(（\[【/・])([火水木])(?:曜(?:日)?)?(?:$|[\s)）\]】/・]|[東西南北](?!京))/);
+    if (wd) return { 火: '1일차', 水: '2일차', 木: '3일차' }[wd[1]];
     return '';
   }
 
+  function extractDayFromElement(el) {
+    if (!el) return '';
+    // Direct data attributes first
+    const attrCandidates = [el, ...(el.querySelectorAll ? el.querySelectorAll('[data-day], [data-wday]') : [])];
+    for (const node of attrCandidates) {
+      const dd = node.getAttribute?.('data-day') || node.getAttribute?.('data-wday') || '';
+      if (/^[1-4]$/.test(dd.trim())) return `${dd.trim()}일차`;
+      const parsed = extractDay(dd);
+      if (parsed) return parsed;
+    }
+    // Check explicit day CSS class (e.g. day1, day-2, day_3)
+    const clsText = `${el.className || ''}`;
+    const clsMatch = clsText.match(/(?:^|[\s_-])day[-_]?([1-4])(?:$|[\s_-])/i);
+    if (clsMatch) return `${clsMatch[1]}일차`;
+    return extractDay(getElementSignalText(el));
+  }
+
   function extractSpace(text) {
-    const s = String(text || '');
-    // Common Comiket space patterns: 東ア-01a, 東1 A-01a, 西れ23b, 南2あ-04ab, 東4ホール キ-12a
-    const m = s.match(/([東西南北][1-8]?)\s*(?:ホール|地区)?\s*([ぁ-んァ-ン一-龥a-zA-Z]{1,2})\s*[-−ー–—]?\s*(\d{1,2})\s*([abAB]{1,2})?/);
-    if (!m) return '';
-    const hall = m[1] || '';
-    const block = m[2] || '';
-    const num = m[3] || '';
-    const side = (m[4] || '').toLowerCase();
-    return `${hall}${block}-${num}${side}`;
+    const s = normalizeHalfWidth(text);
+    if (!s) return '';
+    // Common Comiket space patterns:
+    // 東ア-01a, 東1 A-01a, 東4ホール キ-12a, 東4地区 ア-01ab, 西れ23b, 南2あ-04ab, 東1 / A-12a
+    const re = /([東西南北][1-8]?)\s*(?:ホール|地区|館|ブース|[:：/・|])?\s*(?:(?:ホール|地区|館|[:：/・|])\s*)?([ぁ-んァ-ン一-龥a-zA-Z]{1,2})\s*[-ー・\s]?\s*(\d{1,2})\s*([abAB]{1,2})?(?![0-9月日時分秒円年階件]|ページ)/g;
+    const blockWords = /^(?:日目|曜日|月|日|年|時|円|階|番|号|ホール|地区|京|日本|海|口|館|線|駅|東|西|南|北)$/;
+    for (const m of s.matchAll(re)) {
+      const hall = m[1] || '';
+      const block = m[2] || '';
+      const num = m[3] || '';
+      const side = (m[4] || '').toLowerCase();
+      if (!block || blockWords.test(block)) continue;
+      // Avoid matching "東1 2026" or "東ア" without proper separator when block is clearly a Latin word like "Day"
+      if (/^(?:day|am|pm|id|no|to|in|on|at|of|by|c1|p)$/i.test(block)) continue;
+      // Format cleanly: keep hall + space readable (e.g. "東4 A-01a" or "東ア-01a")
+      const paddedNum = num.length === 1 ? `0${num}` : num;
+      const sep = /\d$/.test(hall) && /^[A-Za-zぁ-んァ-ン一-龥]/.test(block) ? ' ' : '';
+      return `${hall}${sep}${block}-${paddedNum}${side}`;
+    }
+    return '';
+  }
+
+  function extractSpaceFromElement(el) {
+    if (!el) return { hall: '', space: '' };
+    // Check explicit data-* attributes first
+    const hallAttr = el.getAttribute?.('data-hall') || el.querySelector?.('[data-hall]')?.getAttribute('data-hall') || '';
+    const blockAttr = el.getAttribute?.('data-block') || el.querySelector?.('[data-block]')?.getAttribute('data-block') || '';
+    const spaceAttr = el.getAttribute?.('data-space') || el.querySelector?.('[data-space]')?.getAttribute('data-space') || '';
+    if (spaceAttr) {
+      const combined = normalizeHalfWidth(`${hallAttr} ${blockAttr} ${spaceAttr}`);
+      const sp = extractSpace(combined) || normalizeHalfWidth(spaceAttr);
+      const hm = (hallAttr || sp).match(/([東西南北][1-8]?)/);
+      return { hall: hm ? hm[1] : '', space: sp };
+    }
+    // Check explicit space/position child elements first for highest accuracy
+    if (el.querySelectorAll) {
+      for (const sub of el.querySelectorAll('.space, .location, .place, .pos, .hall, [class*="space"], [class*="place"], [class*="position"], [class*="location"], [class*="haichi"], [class*="block"]')) {
+        const sp = extractSpace(getElementSignalText(sub));
+        if (sp) {
+          const hm = sp.match(/([東西南北][1-8]?)/);
+          return { hall: hm ? hm[1] : '', space: sp };
+        }
+      }
+    }
+    const signal = getElementSignalText(el);
+    const sp = extractSpace(signal);
+    const hm = (sp || signal).match(/([東西南北][1-8]?)\s*(?:ホール|地区)?/);
+    return { hall: hm ? hm[1] : '', space: sp };
+  }
+
+  function findBoothContainer(el, curUrl, targetId) {
+    const preferred = el.closest('tr, li, article, .circle-item, .favorite-item, .md-circlelist, .favorite-list-item, [class*="circlelist"], [class*="favorite-item"]');
+    let best = preferred || el.parentElement || el;
+
+    // Count distinct circle IDs inside a candidate container
+    const countCircleIds = (node) => {
+      const ids = new Set();
+      if (!node || !node.querySelectorAll) return 0;
+      for (const a of node.querySelectorAll('a[href]')) {
+        const cid = extractCircleIdFromUrl(absUrl(a.getAttribute('href'), curUrl));
+        if (cid) ids.add(cid);
+        if (ids.size > 1) return ids.size;
+      }
+      for (const d of node.querySelectorAll('[data-circle-id], [data-webcatalog-id], [data-cid]')) {
+        const cid = d.getAttribute('data-circle-id') || d.getAttribute('data-webcatalog-id') || d.getAttribute('data-cid');
+        if (cid) ids.add(cid);
+        if (ids.size > 1) return ids.size;
+      }
+      return ids.size;
+    };
+
+    // Walk up while the ancestor still represents ONLY this single booth
+    // so we capture sibling day/space/hall cells even when <a> only wraps the cut image!
+    let cur = best;
+    for (let hops = 0; hops < 4; hops++) {
+      const parent = cur.parentElement;
+      if (!parent || parent === document.body || parent === document.documentElement) break;
+      if (/^(TABLE|TBODY|THEAD|MAIN|HTML|BODY)$/i.test(parent.tagName)) break;
+      const textLen = (parent.textContent || '').trim().length;
+      if (textLen > 700) break;
+      if (countCircleIds(parent) <= 1) {
+        best = parent;
+        cur = parent;
+      } else {
+        break;
+      }
+    }
+    return best;
   }
 
   function extractColorTag(el) {
@@ -171,13 +296,20 @@
         }
       }
 
-      // Try to detect currently selected day tab on the page
+      // Try to detect currently selected day tab or URL query param (e.g. ?day=1)
+      let urlDay = '';
+      try {
+        const u = new URL(curUrl);
+        const dp = u.searchParams.get('day') || u.searchParams.get('Day') || u.searchParams.get('wday') || '';
+        if (/^[1-4]$/.test(dp)) urlDay = `${dp}일차`;
+        else urlDay = extractDay(dp);
+      } catch {}
       const activeTabText = [
         ...curDoc.querySelectorAll('.active, [aria-selected="true"], .selected, .current')
       ]
-        .map(cleanText)
+        .map(getElementSignalText)
         .find((t) => extractDay(t));
-      const pageDefaultDay = extractDay(activeTabText || curDoc.title || curUrl) || '';
+      const pageDefaultDay = urlDay || extractDay(activeTabText || curDoc.title || '') || '';
 
       // Source 1: <a> links matching circle detail URL patterns
       const matchedNodes = [];
@@ -205,34 +337,38 @@
       }
 
       for (const { el: a, id, href } of matchedNodes) {
-        // Find nearest repeating container (tr, li, article, card div)
-        const container =
-          a.closest('tr, li, article, .circle-item, .favorite-item, .md-circlelist, .circle, .item, .card, [class*="circlelist"], [class*="m-circle"], [class*="md-circle"]') ||
-          a.parentElement?.parentElement ||
-          a.parentElement;
-
-        const textBlock = cleanText(container || a);
+        // Find the largest single-booth container so day/space/hall cells are captured reliably
+        const container = findBoothContainer(a, curUrl, id);
         const linkText = cleanText(a);
 
-        // Look for day heading above the container if not inside the row itself
-        let dayRaw = extractDay(textBlock) || pageDefaultDay;
+        // Look for day in the booth row/card (including data-day, title, alt, CSS class),
+        // then nearby section headers above it, then the page's active day tab.
+        let dayRaw = extractDayFromElement(container);
         if (!dayRaw && container) {
-          let prev = container.closest('section, table, tbody, ul, div')?.previousElementSibling;
+          let prev = container.previousElementSibling;
           let hops = 0;
-          while (prev && hops < 4) {
-            const d = extractDay(cleanText(prev));
-            if (d) {
-              dayRaw = d;
-              break;
+          while (prev && hops < 3) {
+            if (/^H[1-6]$|header|title|day/i.test(`${prev.tagName} ${prev.className || ''}`)) {
+              const d = extractDayFromElement(prev);
+              if (d) { dayRaw = d; break; }
             }
             prev = prev.previousElementSibling;
             hops++;
           }
+          if (!dayRaw) {
+            let groupPrev = container.closest('section, table, tbody, ul, div')?.previousElementSibling;
+            let ghops = 0;
+            while (groupPrev && ghops < 4) {
+              const d = extractDayFromElement(groupPrev);
+              if (d) { dayRaw = d; break; }
+              groupPrev = groupPrev.previousElementSibling;
+              ghops++;
+            }
+          }
         }
+        if (!dayRaw) dayRaw = pageDefaultDay;
 
-        const space = extractSpace(textBlock);
-        const hallMatch = textBlock.match(/([東西南北][1-8]?)\s*(?:ホール|地区)?/);
-        const hall = hallMatch ? hallMatch[1] : '';
+        const { hall, space } = extractSpaceFromElement(container);
 
         // Circle name heuristics: prefer explicit class or anchor text without cut image
         let circleName = '';
@@ -304,7 +440,8 @@
           // Enrich duplicate link to same circle
           if ((!prev.circleName || prev.circleName.startsWith('부스 ')) && circleName) prev.circleName = circleName;
           if (!prev.space && space) prev.space = space;
-          if (!prev.dayRaw && dayRaw) {
+          if (!prev.hall && hall) prev.hall = hall;
+          if ((!prev.dayRaw || prev.day === '미분류') && dayRaw) {
             prev.day = dayRaw;
             prev.dayRaw = dayRaw;
           }

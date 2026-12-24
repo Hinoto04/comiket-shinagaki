@@ -55,9 +55,12 @@ elScanBtn.onclick = async () => {
   });
   elScanBtn.disabled = false;
   if (res?.ok) {
-    elMsg.textContent = res.pages > 1
-      ? `완료! 총 ${res.pages}페이지 / ${res.count}개 부스를 가져왔습니다.`
-      : `완료! ${res.count}개 부스를 가져왔습니다.`;
+    const meta =
+      res.dayFound !== undefined ? ` (일차 ${res.dayFound}/${res.count}, 위치 ${res.spaceFound}/${res.count})` : '';
+    elMsg.textContent =
+      (res.pages > 1
+        ? `완료! 총 ${res.pages}페이지 / ${res.count}개 부스`
+        : `완료! ${res.count}개 부스`) + meta;
     await refreshStats();
   } else {
     elMsg.textContent = `오류: ${res?.error || '스캔 실패'}`;

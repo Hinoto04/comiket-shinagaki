@@ -33,29 +33,49 @@ function cleanText(el) {
   return (el?.textContent || '').replace(/\s+/g, ' ').trim();
 }
 
+function normalizeHalfWidth(str) {
+  return String(str || '')
+    .replace(/\u3000/g, ' ')
+    .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/[Ａ-Ｚａ-ｚ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/[－−―–—]/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function extractDay(text) {
-  const s = String(text || '');
-  const m = s.match(/([1-4１-４])\s*(?:日目|일차)/);
-  if (m) return `${m[1].replace(/[１-４]/g, (c) => String(c.charCodeAt(0) - 0xfee0))}일차`;
-  if (/(?:^|[\s(（\[【])土(?:曜日)?(?:$|[\s)）\]】])/.test(s)) return '1일차';
-  if (/(?:^|[\s(（\[【])日(?:曜日)?(?:$|[\s)）\]】])/.test(s)) return '2일차';
-  if (/(?:^|[\s(（\[【])月(?:曜日)?(?:$|[\s)）\]】])/.test(s)) return '3일차';
-  // 火/水/木 (C107, C109): only when written as a weekday cell or right before the space, so that the
-  // event period in page headers ("12月29日(火)～31日(木)") is not mistaken for the booth's day.
-  const wd = s
-    .replace(/[(（][月火水木金土日][)）]\s*[～〜~–-]\s*[^)）]*[(（][月火水木金土日][)）]/g, ' ')
-    .match(/(?:^|\s)([火水木])曜日(?=\s|$)|(?:^|[\s(（\[【])([火水木])(?:曜日)?[)）\]】]?\s*(?=$|[東西南](?!京))/);
-  if (wd) return { 火: '1일차', 水: '2일차', 木: '3일차' }[wd[1] || wd[2]];
-  const dayM = s.match(/\bDay\s*([1-4])\b/i);
+  const s = normalizeHalfWidth(text);
+  if (!s) return '';
+  const m = s.match(/([1-4])\s*(?:日目|일차)/);
+  if (m) return `${m[1]}일차`;
+  const dayM = s.match(/\bDay\s*[-_]?\s*([1-4])\b/i);
   if (dayM) return `${dayM[1]}일차`;
+  const stripped = s.replace(/[(（][月火水木金土日][)）]\s*[～〜~–-]\s*[^)）]*[(（][月火水木金土日][)）]/g, ' ');
+  if (/(?:^|[\s(（\[【/・])土(?:曜(?:日)?)?(?:$|[\s)）\]】/・]|[東西南北](?!京))/.test(stripped)) return '1일차';
+  if (/(?:^|[\s(（\[【/・])日(?:曜(?:日)?)?(?:$|[\s)）\]】/・]|[東西南北](?!京))/.test(stripped)) return '2일차';
+  if (/(?:^|[\s(（\[【/・])月(?:曜(?:日)?)?(?:$|[\s)）\]】/・]|[東西南北](?!京))/.test(stripped)) return '3일차';
+  const wd = stripped.match(/(?:^|[\s(（\[【/・])([火水木])(?:曜(?:日)?)?(?:$|[\s)）\]】/・]|[東西南北](?!京))/);
+  if (wd) return { 火: '1일차', 水: '2일차', 木: '3일차' }[wd[1]];
   return '';
 }
 
 function extractSpace(text) {
-  const s = String(text || '');
-  const m = s.match(/([東西南北][1-8]?)\s*(?:ホール|地区)?\s*([ぁ-んァ-ン一-龥a-zA-Z]{1,2})\s*[-−ー–—]?\s*(\d{1,2})\s*([abAB]{1,2})?/);
-  if (!m) return '';
-  return `${m[1]}${m[2]}-${m[3]}${(m[4] || '').toLowerCase()}`;
+  const s = normalizeHalfWidth(text);
+  if (!s) return '';
+  const re = /([東西南北][1-8]?)\s*(?:ホール|地区|館|ブース|[:：/・|])?\s*(?:(?:ホール|地区|館|[:：/・|])\s*)?([ぁ-んァ-ン一-龥a-zA-Z]{1,2})\s*[-ー・\s]?\s*(\d{1,2})\s*([abAB]{1,2})?(?![0-9月日時分秒円年階件]|ページ)/g;
+  const blockWords = /^(?:日目|曜日|月|日|年|時|円|階|番|号|ホール|地区|京|日本|海|口|館|線|駅|東|西|南|北)$/;
+  for (const m of s.matchAll(re)) {
+    const hall = m[1] || '';
+    const block = m[2] || '';
+    const num = m[3] || '';
+    const side = (m[4] || '').toLowerCase();
+    if (!block || blockWords.test(block)) continue;
+    if (/^(?:day|am|pm|id|no|to|in|on|at|of|by|c1|p)$/i.test(block)) continue;
+    const paddedNum = num.length === 1 ? `0${num}` : num;
+    const sep = /\d$/.test(hall) && /^[A-Za-zぁ-んァ-ン一-龥]/.test(block) ? ' ' : '';
+    return `${hall}${sep}${block}-${paddedNum}${side}`;
+  }
+  return '';
 }
 
 function extractCircleIdFromUrl(urlStr, baseUrl) {
