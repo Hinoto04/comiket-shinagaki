@@ -1,4 +1,4 @@
-// Content script for x.com / twitter.com (ONLY invoked when user enables X scanning)
+// Content script for x.com (ONLY invoked when user enables X scanning)
 // Extracts tweets with image media and returns them cleanly; detects login walls / rate limits and stops immediately.
 (() => {
   if (window.__COMIKET_SHINAGAKI_X_LOADED__) return;

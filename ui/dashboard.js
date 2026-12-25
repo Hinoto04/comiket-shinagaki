@@ -685,7 +685,7 @@ function bindEvents() {
 
   // Scan open circle.ms tab
   el('scanOpenTabBtn').onclick = async () => {
-    const tabs = await chrome.tabs.query({ url: ['https://*.circle.ms/*', 'http://*.circle.ms/*'] });
+    const tabs = await chrome.tabs.query({ url: 'https://*.circle.ms/*' });
     if (!tabs.length) {
       alert('열려 있는 circle.ms 탭이 없습니다.\n먼저 webcatalog.circle.ms 즐겨찾기 페이지를 열어주세요.');
       return;

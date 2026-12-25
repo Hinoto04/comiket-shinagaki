@@ -3,3 +3,6 @@ _metadata/
 
 # Exported reports (large, contain personal favorites)
 *_shinagaki_*.html
+
+# Packages for the Chrome Web Store
+dist/
