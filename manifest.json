@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Comiket Shinagaki Collector (코미케 시나가키 수집기)",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "circle.ms의 일차별 즐겨찾기 부스 인포(お品書き) 이미지를 circle.ms, pixiv, X에서 모아 단일 HTML로 정리하고, 미수집 부스는 Gemini 탐색용 프롬프트로 만들어주는 확장 프로그램입니다.",
   "permissions": [
     "unlimitedStorage",

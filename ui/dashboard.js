@@ -20,7 +20,7 @@ import {
   dedupeStrings
 } from '../lib/storage.js';
 import { compareBoothsBySpace, parseImportedText } from '../lib/scoring.js';
-import { boothStatus } from '../lib/screening.js';
+import { boothStatus, hasAdopted } from '../lib/screening.js';
 import { generateGeminiPrompts, parseGeminiJsonResponse } from '../lib/prompt-generator.js';
 import { exportReport } from '../lib/export-report.js';
 
@@ -75,6 +75,7 @@ async function reloadData() {
 }
 
 function renderSummary() {
+  renderCollectScope();
   el('stTotal').textContent = booths.length;
   el('stFound').textContent = booths.filter((b) => b.status === 'found').length;
   el('stManual').textContent = booths.filter((b) => b.status === 'manual').length;
@@ -262,7 +263,7 @@ function renderGrid() {
     btn.onclick = async () => {
       await chrome.runtime.sendMessage({
         type: 'START_COLLECTION',
-        options: { boothIds: [btn.dataset.recollect], onlyUnresolved: false }
+        options: { boothIds: [btn.dataset.recollect] }
       });
     };
   });
@@ -603,7 +604,15 @@ function renderLightboxFrame() {
   }
 }
 
+/** What the collect button is about to do. */
+function renderCollectScope() {
+  const skip = settings.collect?.skipAdopted === true;
+  el('skipAdopted').checked = skip;
+  el('collectBtn').textContent = skip ? `🚀 인포 없는 ${booths.filter((b) => !hasAdopted(b)).length}곳만 수집` : '🚀 시나가키 수집 시작';
+}
+
 function applyRunState(state) {
+  el('skipAdopted').disabled = state.running;
   el('collectBtn').disabled = state.running;
   el('refilterBtn').disabled = state.running;
   el('stopBtn').style.display = state.running ? 'inline-flex' : 'none';
@@ -766,9 +775,13 @@ function bindEvents() {
     }
     const res = await chrome.runtime.sendMessage({
       type: 'START_COLLECTION',
-      options: { onlyUnresolved: false }
+      options: { skipAdopted: el('skipAdopted').checked }
     });
     if (!res?.ok) alert(res?.error || '수집 시작 실패');
+  };
+  el('skipAdopted').onchange = async () => {
+    settings = await saveSettings({ collect: { skipAdopted: el('skipAdopted').checked } });
+    renderCollectScope();
   };
   el('stopBtn').onclick = () => chrome.runtime.sendMessage({ type: 'STOP_COLLECTION' });
 

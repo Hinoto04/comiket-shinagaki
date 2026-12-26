@@ -16,7 +16,7 @@ import {
 } from '../lib/storage.js';
 import { extractPixivUserId, extractXHandle } from '../lib/scoring.js';
 import { comiketNumber, verdictRank } from '../lib/info-filter.js';
-import { boothStatus, refilterBooth, screenPost, titleVerdict } from '../lib/screening.js';
+import { boothStatus, hasAdopted, refilterBooth, screenPost, titleVerdict } from '../lib/screening.js';
 import { collectFromPixiv, readAuthorProfile } from '../lib/pixiv-client.js';
 import { mentionsSpace, sameName, sharesPicture, textEvidence } from '../lib/author-match.js';
 import { fetchAndCacheImage, inspectImage, smallCopy } from '../lib/image-fetcher.js';
@@ -441,16 +441,17 @@ async function prepareAndStartCollection(options) {
     : null;
 
   let targets = allBooths.filter((b) => (targetIds ? targetIds.has(String(b.id)) : true));
-  if (options.onlyUnresolved) {
-    targets = targets.filter((b) => b.status !== 'found' && b.status !== 'manual');
-  }
+  if (options.skipAdopted) targets = targets.filter((b) => !hasAdopted(b));
 
   if (targets.length === 0) {
-    const msg = `수집 대상 부스가 없습니다. (전체 ${allBooths.length}개 모두 이미 확보/보완 상태입니다. 대시보드에서 재수집할 수 있습니다.)`;
+    const msg = `부스 ${allBooths.length}곳 모두 채택한 인포가 있어 찾을 부스가 없습니다. 다시 찾으려면 대시보드에서 [채택한 부스 건너뛰기]를 끄거나 부스의 [재수집]을 누르세요.`;
     await log('warn', msg);
     return { ok: false, error: msg, reason: 'ALL_RESOLVED' };
   }
 
+  if (options.skipAdopted && targets.length < allBooths.length) {
+    await log('info', `이미 인포를 채택한 ${allBooths.length - targets.length}곳은 건너뜁니다.`);
+  }
   startCollectionJob(targets, options)
     .catch((err) => log('error', `수집 작업 치명적 오류: ${err.message}`));
   return { ok: true, total: targets.length };

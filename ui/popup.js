@@ -74,10 +74,9 @@ elStartBtn.onclick = async () => {
     return;
   }
   elStartBtn.disabled = true;
-  const unresolvedCount = booths.filter((b) => b.status !== 'found' && b.status !== 'manual').length;
   const res = await chrome.runtime.sendMessage({
     type: 'START_COLLECTION',
-    options: { onlyUnresolved: unresolvedCount > 0 }
+    options: { skipAdopted: true }
   });
   if (res?.ok) {
     elMsg.textContent = `백그라운드 수집을 시작했습니다 (${res.total}개 부스). 대시보드에서 진행 상황을 확인하세요.`;
