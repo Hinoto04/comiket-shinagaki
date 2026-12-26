@@ -14,11 +14,12 @@ import {
   getAllPlans,
   getTeam
 } from '../lib/storage.js';
-import { extractXHandle } from '../lib/scoring.js';
+import { extractPixivUserId, extractXHandle } from '../lib/scoring.js';
 import { comiketNumber, verdictRank } from '../lib/info-filter.js';
 import { boothStatus, refilterBooth, screenPost, titleVerdict } from '../lib/screening.js';
-import { collectFromPixiv } from '../lib/pixiv-client.js';
-import { fetchAndCacheImage, smallCopy } from '../lib/image-fetcher.js';
+import { collectFromPixiv, readAuthorProfile } from '../lib/pixiv-client.js';
+import { mentionsSpace, sameName, sharesPicture, textEvidence } from '../lib/author-match.js';
+import { fetchAndCacheImage, inspectImage, smallCopy } from '../lib/image-fetcher.js';
 
 let runState = {
   running: false,
@@ -568,7 +569,6 @@ async function startCollectionJob(targets, options) {
         const shouldCheckX =
           settings.sources.x &&
           !runState.xBlocked &&
-          (booth.links?.x?.length || 0) > 0 &&
           (!settings.x.onlyIfMissing || !hasFoundHigh);
 
         if (shouldCheckX) {
@@ -589,9 +589,7 @@ async function startCollectionJob(targets, options) {
             booth.attempts.x = { status: xRes.status, detail: xRes.detail, ts: Date.now() };
             await log(xRes.kept ? 'info' : 'muted', `[X] ${booth.circleName}: ${xRes.detail}`, booth.id);
           }
-          await sleep(jitter(settings.x.delayMs || 4200, 0.2));
-        } else if (settings.sources.x && !hasFoundHigh && !(booth.links?.x?.length)) {
-          booth.attempts.x = { status: 'skipped', detail: 'X 링크 없음', ts: Date.now() };
+          if (xRes.status !== 'skipped') await sleep(jitter(settings.x.delayMs || 4200, 0.2));
         }
 
         // Recompute overall booth status
@@ -702,85 +700,191 @@ async function fetchCircleMsDetail(booth, settings, getTabId, setTabId) {
   }
 }
 
+const PROMISING = 0.6; // layout score that makes a bare picture worth opening its post
+
+/**
+ * X step for one booth: the accounts linked on circle.ms or on the author's pixiv profile, then
+ * accounts carrying the author's name, when they turn out to be the same author.
+ */
 async function collectFromX(booth, settings, getTabId, setTabId) {
-  const handles = dedupeStrings(
-    (booth.links?.x || []).map(extractXHandle).filter(Boolean)
-  );
-  if (handles.length === 0) {
-    return { status: 'skipped', kept: 0, detail: '유효한 X 핸들 없음' };
+  const tab = {
+    handle: '',
+    read: (path, options = {}) =>
+      askXPage(`https://x.com/${tab.handle}${path}`, {
+        type: 'X_READ_POSTS',
+        options: { handle: tab.handle, maxAgeDays: settings.pixiv?.recencyDays ?? 60, maxPosts: settings.x.maxTweetsPerProfile || 20, ...options }
+      }, getTabId, setTabId),
+    pause: () => sleep(jitter(settings.x.delayMs || 4200, 0.2))
+  };
+  const linked = () => dedupeStrings((booth.links?.x || []).map(extractXHandle).filter(Boolean));
+
+  let pixiv = null;
+  const uid = (booth.links?.pixiv || []).map(extractPixivUserId).find(Boolean);
+  const readPixiv = async () => (pixiv ??= uid ? await readAuthorProfile(uid).catch(() => ({})) : {});
+  if (!linked().length && (await readPixiv()).xUrl && extractXHandle(pixiv.xUrl)) {
+    booth.links = { ...booth.links, x: [`https://x.com/${extractXHandle(pixiv.xUrl)}`] };
+    await log('info', `[X] ${booth.circleName}: pixiv 프로필에 적힌 X 계정 @${extractXHandle(pixiv.xUrl)}`, booth.id);
   }
 
-  const handle = handles[0];
-  const eventCode = (settings.eventCode || '').trim();
-  const queryParts = ['お品書き', '品書き', 'おしながき', 'しながき'];
-  if (eventCode) queryParts.push(eventCode);
-  const searchQuery = `from:${handle} (${queryParts.join(' OR ')}) filter:images`;
-  const targetUrl = settings.x.useSearchQuery
-    ? `https://x.com/search?q=${encodeURIComponent(searchQuery)}&src=typed_query&f=live`
-    : `https://x.com/${handle}/media`;
+  let result = { status: 'skipped', kept: 0, detail: 'X 링크 없음' };
+  if (linked().length) {
+    tab.handle = linked()[0];
+    result = await collectFromAccount(booth, tab, settings);
+    if (result.blocked || result.status === 'found') return result;
+  }
+  if (settings.x.searchByName === false || runState.xSearchOff || runState.stopRequested) return result;
 
-  let tabId = getTabId();
-  if (tabId === null) {
-    const tab = await chrome.tabs.create({ url: targetUrl, active: false });
-    tabId = tab.id;
-    setTabId(tabId);
-  } else {
-    await chrome.tabs.update(tabId, { url: targetUrl });
+  const name = (booth.authorName || '').trim() || booth.circleName;
+  if (linked().length) await tab.pause();
+  const search = await askXPage(`https://x.com/search?q=${encodeURIComponent(name)}&src=typed_query&f=user`, { type: 'X_FIND_PEOPLE', options: {} }, getTabId, setTabId);
+  if (search.blocked) {
+    // Searching needs a login even where profiles do not, so only this step is given up
+    runState.xSearchOff = true;
+    await log('warn', `[X] 작가 이름으로 계정을 찾지 못합니다 (${search.reason}). 이 단계는 건너뛰고 나머지는 계속합니다.`);
+    return result;
+  }
+  const skip = new Set([...linked(), ...(booth.notAccounts || [])].map((h) => h.toLowerCase()));
+  const sure = (p) => mentionsSpace(`${p.name} ${p.bio}`, booth);
+  const people = (search.people || [])
+    .filter((p) => !skip.has(p.handle.toLowerCase()) && (sure(p) || sameName(p.name, name) || sameName(p.bio, booth.circleName)))
+    .sort((a, b) => sure(b) - sure(a))
+    .slice(0, 3);
+  let details = `'${name}' 이름으로 찾은 계정 ${people.length}개`;
+  booth.accounts = [];
+  for (const person of people) {
+    if (runState.stopRequested) break;
+    await tab.pause();
+    tab.handle = person.handle;
+    const page = await tab.read('');
+    if (page.blocked) return { blocked: true, reason: page.reason || 'X 접근 제한' };
+    if (!page.checked) continue;
+    let why = textEvidence(booth, page);
+    if (!why) {
+      const known = [booth.circleCutUrl, ...(booth.images || []).filter((im) => im.source !== 'x').map((im) => im.url).slice(0, 4), (await readPixiv()).avatar];
+      const shown = [page.avatar, page.banner, ...page.posts.flatMap((p) => p.mediaUrls.slice(0, 2)).slice(0, 10)];
+      if (await sharesPicture(known, shown)) why = '같은 그림을 씀';
+    }
+    if (why) {
+      booth.links = { ...booth.links, x: dedupeStrings([`https://x.com/${person.handle}`, ...(booth.links?.x || [])]) };
+      await log('info', `[X] ${booth.circleName}: 이름으로 찾은 @${person.handle} — ${why}, 같은 작가로 봅니다.`, booth.id);
+      const found = await collectFromAccount(booth, tab, settings, page);
+      if (found.blocked) return found;
+      return { ...found, detail: `${found.detail} (이름으로 찾음: ${why})` };
+    }
+    // Not certain: only what names this event's sheet, and only as something to look at
+    const posts = page.posts.filter((p) => titleVerdict({ title: p.text || '', postedAt: p.postedAt }, settings).thisEvent);
+    const r = await screenXPosts(booth, person.handle, posts, settings, { adopt: false, limit: 2 });
+    if (r.kept) {
+      booth.accounts.push({ handle: person.handle, name: (page.name || person.name).slice(0, 80), avatar: page.avatar || person.avatar || '' });
+      result = { ...result, status: 'candidate', kept: result.kept + r.kept };
+    }
+  }
+  if (booth.accounts.length) details += `, 같은 작가인지 확인이 필요한 계정 ${booth.accounts.length}개`;
+  return { ...result, detail: `${result.detail} / ${details}` };
+}
+
+/**
+ * Looks through the author's own pages like a visitor would: the profile first (pinned and latest
+ * posts, with their text), then, if no sheet turned up, the media tab, where only pictures are shown.
+ */
+async function collectFromAccount(booth, tab, settings, page = null) {
+  const { handle } = tab;
+  page ??= await tab.read('');
+  if (page.blocked) return { blocked: true, reason: page.reason || 'X 접근 제한' };
+  if (page.notFound || page.protected) return { status: 'missing', kept: 0, detail: `@${handle}: ${page.reason}` };
+  if (!page.checked) {
+    return { status: 'missing', kept: 0, detail: `@${handle}: 글을 읽지 못했습니다 (글이 없거나 X 화면이 바뀌었을 수 있음)` };
+  }
+  if (page.loggedOut && !runState.xLoggedOutNoted) {
+    runState.xLoggedOutNoted = true;
+    await log('warn', '[X] 로그인하지 않은 상태라 작가마다 고정 글과 최신 글 몇 개만 보입니다. 이 브라우저에서 X에 로그인하면 더 많은 글을 확인합니다.');
   }
 
-  await waitForTabLoad(tabId, 14000);
-
-  let res;
-  try {
-    res = await chrome.tabs.sendMessage(tabId, {
-      type: 'X_EXTRACT_MEDIA_TWEETS',
-      options: { maxTweets: settings.x.maxTweetsPerProfile || 20, waitMs: 3600, scrolls: 2 }
-    });
-  } catch {
-    await chrome.scripting.executeScript({ target: { tabId }, files: ['content/x.js'] });
-    res = await chrome.tabs.sendMessage(tabId, {
-      type: 'X_EXTRACT_MEDIA_TWEETS',
-      options: { maxTweets: settings.x.maxTweetsPerProfile || 20, waitMs: 3600, scrolls: 2 }
-    });
-  }
-
-  if (res?.blocked) {
-    return { blocked: true, reason: res.reason || 'X 접근 제한' };
-  }
-  if (res?.notFound || res?.protected) {
-    return { status: 'missing', kept: 0, detail: res.reason };
-  }
-
-  const tweets = res?.tweets || [];
-  const posts = tweets
-    .map((t) => ({ ...t, verdict: titleVerdict({ title: t.text || '', postedAt: t.postedAt }, settings) }))
-    .filter((t) => t.verdict.ok)
-    .sort((a, b) => verdictRank(a.verdict) - verdictRank(b.verdict) || String(b.postedAt).localeCompare(String(a.postedAt)));
-
-  const maxImages = settings.x.maxImagesPerBooth || 4;
   const total = { kept: 0, adopted: 0, dropped: 0 };
-  let adoptedRank = Infinity;
-  for (const t of posts) {
-    if (total.kept >= maxImages || verdictRank(t.verdict) > adoptedRank) break;
-    const images = (t.mediaUrls || []).map((url) => ({
-      url,
-      thumbUrl: url,
-      source: 'x',
-      sourceUrl: t.tweetUrl,
-      title: `X @${handle}`,
-      caption: (t.text || '').slice(0, 220),
-      postedAt: t.postedAt
-    }));
-    const r = await screenPost(booth, images, t.verdict, settings, { limit: maxImages - total.kept });
-    if (r.adopted > 0) adoptedRank = verdictRank(t.verdict);
-    for (const k of Object.keys(total)) total[k] += r[k];
+  const add = (r) => { for (const k of Object.keys(total)) total[k] += r[k]; };
+  add(await screenXPosts(booth, handle, page.posts, settings));
+  let pictures = page.posts.length;
+
+  if (!total.adopted && !page.loggedOut && !runState.stopRequested) {
+    await tab.pause();
+    const media = await tab.read('/media');
+    const known = new Set(page.posts.map((p) => p.id));
+    const oldest = Date.now() - (settings.pixiv?.recencyDays ?? 60) * 864e5;
+    const fresh = (media.posts || []).filter((p) => !known.has(p.id) && Date.parse(p.postedAt) >= oldest);
+    pictures += fresh.length;
+    const looks = await Promise.all(fresh.map((p) => inspectImage({ url: p.mediaUrls[0] })));
+    const best = fresh
+      .map((p, i) => ({ ...p, fit: looks[i]?.prose ? 0 : looks[i]?.fit || 0 }))
+      .filter((p) => p.fit >= PROMISING)
+      .sort((a, b) => b.fit - a.fit)
+      .slice(0, 2);
+    for (const p of best) {
+      if (total.adopted || runState.stopRequested) break;
+      // The post itself has the words and the rest of its pictures
+      await tab.pause();
+      const res = await tab.read(`/status/${p.id}`, { maxSteps: 0 });
+      if (res.blocked) return { blocked: true, reason: res.reason || 'X 접근 제한' };
+      add(await screenXPosts(booth, handle, [(res.posts || []).find((x) => x.id === p.id) || p], settings));
+    }
   }
 
   return {
     status: total.adopted ? 'found' : total.kept ? 'candidate' : 'missing',
     kept: total.kept,
-    detail: `@${handle}: 게시물 ${tweets.length}개 중 제목 일치 ${posts.length}건 / 인포 ${total.kept}장${total.dropped ? ` (거름 ${total.dropped}장)` : ''}`
+    detail: `@${handle}: 이미지 글 ${pictures}개 확인 / 인포 ${total.kept}장${total.dropped ? ` (거름 ${total.dropped}장)` : ''}`
   };
+}
+
+/** Open an x.com page in the one background tab used for X and have the content script read it. */
+async function askXPage(url, message, getTabId, setTabId) {
+  let tabId = getTabId();
+  if (tabId === null) {
+    const tab = await chrome.tabs.create({ url, active: false });
+    tabId = tab.id;
+    setTabId(tabId);
+  } else {
+    await chrome.tabs.update(tabId, { url });
+    await sleep(300); // until then the tab still reports the previous page as loaded
+  }
+  await waitForTabLoad(tabId, 14000);
+  try {
+    return (await chrome.tabs.sendMessage(tabId, message)) || {};
+  } catch {
+    try {
+      await chrome.scripting.executeScript({ target: { tabId }, files: ['content/x.js'] });
+    } catch {
+      return { blocked: true, reason: 'X가 페이지를 열어 주지 않음 (접속 거부, 요청 제한 또는 네트워크 문제)' };
+    }
+    return (await chrome.tabs.sendMessage(tabId, message)) || {};
+  }
+}
+
+/** Best titled posts first; once a sheet is adopted, less certain posts are not looked at. */
+async function screenXPosts(booth, handle, found, settings, { adopt = true, limit = settings.x.maxImagesPerBooth || 4 } = {}) {
+  const total = { kept: 0, adopted: 0, dropped: 0 };
+  const posts = found
+    .filter((p) => p.mediaUrls?.length)
+    .map((p) => ({ ...p, verdict: titleVerdict({ source: 'x', title: p.text || '', postedAt: p.postedAt }, settings) }))
+    .filter((p) => p.verdict.ok)
+    .sort((a, b) => verdictRank(a.verdict) - verdictRank(b.verdict) || String(b.postedAt).localeCompare(String(a.postedAt)));
+  let adoptedRank = Infinity;
+  for (const p of posts) {
+    if (total.kept >= limit || verdictRank(p.verdict) > adoptedRank) break;
+    const images = p.mediaUrls.map((url) => ({
+      url,
+      thumbUrl: url,
+      source: 'x',
+      sourceUrl: p.tweetUrl,
+      title: `X @${handle}`,
+      caption: (p.text || '').slice(0, 220),
+      postedAt: p.postedAt,
+      account: handle
+    }));
+    const r = await screenPost(booth, images, p.verdict, settings, { limit: limit - total.kept, adopt });
+    if (r.adopted > 0) adoptedRank = verdictRank(p.verdict);
+    for (const k of Object.keys(total)) total[k] += r[k];
+  }
+  return total;
 }
 
 /** circle.ms images have no post title, so only a label, file name or heading saying お品書き counts. */

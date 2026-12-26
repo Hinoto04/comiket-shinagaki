@@ -20,6 +20,7 @@ import {
   dedupeStrings
 } from '../lib/storage.js';
 import { compareBoothsBySpace, parseImportedText } from '../lib/scoring.js';
+import { boothStatus } from '../lib/screening.js';
 import { generateGeminiPrompts, parseGeminiJsonResponse } from '../lib/prompt-generator.js';
 import { exportReport } from '../lib/export-report.js';
 
@@ -214,6 +215,7 @@ function renderGrid() {
         </div>
         ${attemptBits.length ? `<div class="attempts">${esc(attemptBits.join(' | '))}</div>` : ''}
         ${imgsHtml}
+        ${accountsHtml(b)}
         ${itemsHtml}
         <div class="bfoot">
           <label class="chk"><input type="checkbox" data-flag-prompt="${esc(b.id)}" ${b.needsPrompt ? 'checked' : ''} /> Gemini 대상</label>
@@ -235,6 +237,9 @@ function renderGrid() {
 
   el('boothGrid').querySelectorAll('[data-filtered]').forEach((d) => {
     d.ontoggle = () => (d.open ? openFiltered.add(d.dataset.filtered) : openFiltered.delete(d.dataset.filtered));
+  });
+  el('boothGrid').querySelectorAll('[data-account]').forEach((btn) => {
+    btn.onclick = () => decideAccount(btn.dataset.booth, btn.dataset.account, btn.dataset.same === '1');
   });
   el('boothGrid').querySelectorAll('[data-restore-img]').forEach((btn) => {
     btn.onclick = () => restoreFilteredImage(btn.dataset.restoreImg, btn.dataset.url);
@@ -417,6 +422,35 @@ const imageMeta = (im) =>
   [im.source, im.fit != null ? `인포 양식 ${Math.round(im.fit * 100)}%` : '', im.title].filter(Boolean).join(' · ');
 
 /** What the info filter took out of a booth, most sheet-like first. */
+/** Accounts found by the author's name that could not be confirmed as the same person. */
+function accountsHtml(b) {
+  return (b.accounts || [])
+    .map((a) => `<div class="account">
+      ${/^https:\/\/pbs\.twimg\.com\//.test(a.avatar || '') ? `<img src="${esc(a.avatar)}" alt="" loading="lazy" />` : ''}
+      <span>이름으로 찾은 계정 <a href="https://x.com/${esc(a.handle)}" target="_blank" rel="noopener">${esc(a.name)} @${esc(a.handle)}</a><br />같은 작가인지 확인해 주세요.</span>
+      <button class="btn small" data-account="${esc(a.handle)}" data-booth="${esc(b.id)}" data-same="1">같은 작가</button>
+      <button class="btn small" data-account="${esc(a.handle)}" data-booth="${esc(b.id)}" data-same="0">아님</button>
+    </div>`)
+    .join('');
+}
+
+async function decideAccount(boothId, handle, same) {
+  const b = await getBooth(boothId);
+  if (!b) return;
+  b.accounts = (b.accounts || []).filter((a) => a.handle !== handle);
+  if (same) {
+    b.links = { ...b.links, x: dedupeStrings([`https://x.com/${handle}`, ...(b.links?.x || [])]) };
+    b.images.forEach((im) => { if (im.account === handle) Object.assign(im, { approved: true, decided: true }); });
+  } else {
+    b.notAccounts = dedupeStrings([...(b.notAccounts || []), handle]);
+    b.images = b.images.filter((im) => im.account !== handle || (im.decided && im.approved));
+  }
+  b.status = boothStatus(b);
+  b.needsPrompt = b.status === 'missing' || b.status === 'candidate';
+  await putBooth(b);
+  await reloadData();
+}
+
 function filteredHtml(b) {
   const list = [...(b.filtered || [])].sort((x, y) => (y.fit || 0) - (x.fit || 0));
   if (!list.length) return '';
@@ -884,8 +918,8 @@ function bindEvents() {
     el('setPixivOrig').checked = Boolean(settings.pixiv?.preferOriginal);
     el('setXMaxImages').value = settings.x?.maxImagesPerBooth ?? 4;
     el('setXDelay').value = settings.x?.delayMs ?? 4200;
-    el('setXSearchQuery').checked = settings.x?.useSearchQuery !== false;
     el('setXOnlyIfMissing').checked = settings.x?.onlyIfMissing !== false;
+    el('setXSearchByName').checked = settings.x?.searchByName !== false;
     el('setEmbedHtml').checked = settings.images?.embedInHtml !== false;
     el('setImgMaxWidth').value = settings.images?.maxWidth ?? 1600;
     el('setImgQuality').value = settings.images?.jpegQuality ?? 0.86;
@@ -912,8 +946,8 @@ function bindEvents() {
       x: {
         maxImagesPerBooth: Number(el('setXMaxImages').value) || 4,
         delayMs: Number(el('setXDelay').value) || 4200,
-        useSearchQuery: el('setXSearchQuery').checked,
-        onlyIfMissing: el('setXOnlyIfMissing').checked
+        onlyIfMissing: el('setXOnlyIfMissing').checked,
+        searchByName: el('setXSearchByName').checked
       },
       images: {
         embedInHtml: el('setEmbedHtml').checked,

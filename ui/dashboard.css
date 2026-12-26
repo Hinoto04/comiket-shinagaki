@@ -239,6 +239,9 @@ main { padding: 0 20px 24px; }
 .thumb-btn.on { background: rgba(16,185,129,0.28); border-color: #10b981; color: #6ee7b7; }
 
 /* Images the info filter took out */
+.account { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--border); font-size: 0.76rem; line-height: 1.4; }
+.account img { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; }
+.account span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .filtered { border-top: 1px solid var(--border); }
 .filtered summary { padding: 7px 12px; font-size: 0.74rem; color: var(--muted); cursor: pointer; }
 .filtered summary:hover { color: #e2e8f0; }
