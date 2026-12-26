@@ -102,7 +102,8 @@ export function collectCard(host) {
   const skip = h('input', { type: 'checkbox', checked: true });
   const useX = h('input', { type: 'checkbox' });
   useX.onchange = () => saveSettings({ sources: { x: useX.checked } });
-  const startBtn = button('🚀 인포 모으기', start, 'on');
+  const startBtn = button('🚀 인포 모으기', () => start({ skipAdopted: skip.checked }), 'on');
+  const goodsBtn = button('📋 판매 목록만 읽기', () => start({ goodsOnly: true }));
   const stopBtn = button('⏹ 멈추기', () => collector.ask({ type: 'STOP_COLLECTION' }));
   const progress = h('p', { role: 'status' });
   const logLines = h('div', { class: 'app-log' });
@@ -111,12 +112,13 @@ export function collectCard(host) {
 
   async function drawRun() {
     startBtn.disabled = running || !host.hasData();
+    goodsBtn.disabled = startBtn.disabled;
     stopBtn.hidden = !running;
     if (!running && !host.hasData()) progress.textContent = '먼저 즐겨찾기를 읽거나 데이터를 불러오세요.';
     else if (!running) progress.textContent = '';
   }
-  async function start() {
-    const res = await collector.ask({ type: 'START_COLLECTION', options: { skipAdopted: skip.checked } });
+  async function start(options) {
+    const res = await collector.ask({ type: 'START_COLLECTION', options });
     if (!res?.ok) say(res?.error || '시작하지 못했습니다.', true);
     else say([]);
   }
@@ -136,7 +138,7 @@ export function collectCard(host) {
     if (running) return;
     changed = false;
     await host.reload();
-    say('인포 모으기를 마쳤습니다. [고르기]에서 확인하세요.');
+    say('모으기를 마쳤습니다. [고르기]에서 확인하세요.');
   });
   // Show what has been found so far when the user goes to look, not while they are looking.
   document.getElementById('viewTabs').addEventListener('click', () => {
@@ -163,7 +165,7 @@ export function collectCard(host) {
     h('h2', null, '인포 모으기 (시험판)'),
     h('p', null, '아래 버튼은 각 사이트의 화면을 앱 안에서 엽니다. 비밀번호는 그 사이트에 직접 입력하며, 앱은 비밀번호를 읽거나 저장하지 않습니다.'),
     h('div', { class: 'app-form' }, row('circle', '⭐ circle.ms 즐겨찾기 열기'), row('pixiv', '🔑 pixiv 로그인'), row('x', '🔑 X 로그인')),
-    h('div', { class: 'pl-row', style: 'margin-top:14px' }, startBtn, stopBtn),
+    h('div', { class: 'pl-row', style: 'margin-top:14px' }, startBtn, goodsBtn, stopBtn),
     h('div', { class: 'pl-row' }, h('label', { class: 'pl-check' }, skip, h('span', null, '채택한 부스 건너뛰기')), h('label', { class: 'pl-check' }, useX, h('span', null, 'X에서도 찾기 (느림)'))),
     progress,
     h('details', null, h('summary', null, '진행 기록'), logLines, h('div', { class: 'pl-row' }, copyLog)),

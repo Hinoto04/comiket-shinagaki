@@ -37,7 +37,7 @@
         "https://webcatalog-free.circle.ms/*",
         "https://myportal.circle.ms/*"
       ],
-      "js": ["content/circle-ms.js"],
+      "js": ["content/goods.js", "content/circle-ms.js"],
       "run_at": "document_idle"
     },
     {

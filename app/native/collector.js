@@ -44,6 +44,7 @@ globalThis.fetch = async (...args) => {
   return res;
 };
 
+await import('../../content/goods.js');
 await Promise.all([import('../../offscreen/parser.js'), import('../../background/service-worker.js')]);
 
 export const collector = {

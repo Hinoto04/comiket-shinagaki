@@ -242,6 +242,11 @@ main { padding: 0 20px 24px; }
 .account { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--border); font-size: 0.76rem; line-height: 1.4; }
 .account img { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; }
 .account span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.goods { border-top: 1px solid var(--border); }
+.goods summary { padding: 7px 12px; font-size: 0.78rem; font-weight: 700; cursor: pointer; }
+.goods td { overflow-wrap: anywhere; vertical-align: top; }
+.good-cover { float: left; width: 34px; margin: 0 8px 2px 0; border-radius: 4px; }
+.good-note { color: var(--muted); font-size: 0.72rem; }
 .filtered { border-top: 1px solid var(--border); }
 .filtered summary { padding: 7px 12px; font-size: 0.74rem; color: var(--muted); cursor: pointer; }
 .filtered summary:hover { color: #e2e8f0; }

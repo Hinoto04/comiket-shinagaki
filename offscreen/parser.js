@@ -380,7 +380,8 @@ function parseCircleDetail(doc, baseUrl) {
   }
 
   let circleCutUrl = '';
-  const candidateImages = [];
+  const { goods, sheets, unread } = ShinagakiGoods.read(doc, baseUrl);
+  const candidateImages = sheets.map((s) => ({ ...s, source: 'circle.ms-announcement', sourceUrl: baseUrl, caption: '', isShinagaki: true, isSample: false }));
   const seenImg = new Set();
 
   for (const img of doc.querySelectorAll('img')) {
@@ -388,6 +389,7 @@ function parseCircleDetail(doc, baseUrl) {
     if (!src || seenImg.has(src)) continue;
     if (/spacer|blank|icon|logo|btn|button|banner|favicon|avatar|1x1|loading|no[-_]?image|\/ads?\/|share|social|sns|sprite|badge|stamp|arrow|check|close|menu|dummy|pixel|qr/i.test(src)) continue;
     if (/circle\.ms\/.*(?:static|assets\/img\/common|images\/common|\/img\/common\/)/i.test(src)) continue;
+    if (ShinagakiGoods.holds(img)) continue; // read by ShinagakiGoods.read above
     const alt = (img.getAttribute('alt') || '').trim();
     const filePart = (() => {
       try { return new URL(src).pathname.split('/').pop() || ''; } catch { return ''; }
@@ -405,6 +407,7 @@ function parseCircleDetail(doc, baseUrl) {
       circleCutUrl = src;
       continue;
     }
+    if (ShinagakiGoods.isSitePart(src)) continue;
 
     const linkParent = img.closest('a[href]');
     const linkedHref = linkParent ? absUrl(linkParent.getAttribute('href'), baseUrl) : '';
@@ -445,6 +448,8 @@ function parseCircleDetail(doc, baseUrl) {
       pixiv: [...pixivLinks],
       other: [...otherLinks]
     },
-    images: candidateImages
+    images: candidateImages,
+    goods,
+    goodsUnread: unread
   };
 }

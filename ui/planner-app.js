@@ -33,7 +33,8 @@
 
   /**
    * opts: {
-   *   booths:   [{ id, circleName, authorName, day, hall, space, colorHex, circleUrl, cut, items, images:[{ key, title, source, sourceUrl }] }],
+   *   booths:   [{ id, circleName, authorName, day, hall, space, colorHex, circleUrl, cut, items, images:[{ key, title, source, sourceUrl }],
+   *               goods: [{ name, price, priceText, size, pages, genre, isNew, note, tags, cover }] }],   registered on circle.ms
    *   plans:    { [boothId]: { checked, auto, pin, buy, marks: { [imageKey]: [{ x, y, rx, ry, ar }] }, updatedAt } },
    *             buy = what to purchase, one item per line
    *   prefs:    { day, zoneOrder: [], reversed: [],
@@ -142,6 +143,8 @@
     const toLines = (text) => (text || '').split('\n').map((l) => l.trim()).filter(Boolean);
     const buyLines = (b) => toLines(buyOf(b));
     const itemText = (it) => `${it.name}${it.price ? ` ¥${Number(it.price).toLocaleString()}` : ''}`;
+    const priceOf = (g) => (g.price ? `¥${Number(g.price).toLocaleString()}` : g.priceText || '');
+    const detailOf = (g) => [g.isNew ? '신간' : '', g.size, /^\d+$/.test(g.pages || '') ? `${g.pages}쪽` : g.pages, g.genre].filter(Boolean).join(' · ');
 
     // What each person wants. The user's own answers come from the plan, friends' from their files.
     const wants = (p, b) => (p.me ? isChecked(b) : Boolean(p.picks[b.id]));
@@ -245,18 +248,56 @@
       return h('label', { class: `pl-check ${cls}` }, input, h('span', null, '살 것 있음'));
     }
     /**
+     * What the circle registered for sale on circle.ms, to look at while writing what to buy. Tapping an
+     * item writes it down, tapping it again takes that line out. Items without a picture just have none.
+     */
+    function goodsList(b, open, toggle) {
+      const goods = b.goods || [];
+      if (!goods.length) return null;
+      const rows = goods.map((g) => {
+        const detail = detailOf(g);
+        const cover = g.cover ? lazyImg(g.cover, { class: 'pl-good-cover', alt: '' }) : null;
+        cover?.addEventListener('error', () => cover.remove());
+        const inside = [
+          cover,
+          h(
+            'span',
+            { class: 'pl-good-main' },
+            h('b', null, g.name || '그 밖에'),
+            priceOf(g) || detail ? h('small', null, priceOf(g) ? h('b', { class: 'pl-good-price' }, priceOf(g)) : null, detail) : null,
+            g.note ? h('small', { class: 'pl-good-note' }, g.note) : null
+          )
+        ];
+        // A note without a name is not something to buy
+        return g.name
+          ? h('button', { type: 'button', class: 'pl-good', 'data-text': itemText(g), onclick: () => toggle(itemText(g)) }, inside)
+          : h('div', { class: 'pl-good' }, inside);
+      });
+      return h('details', { class: 'pl-goods', open }, h('summary', null, `📋 circle.ms 판매 목록 ${goods.filter((g) => g.name).length || goods.length}개`), h('div', { class: 'pl-goods-rows' }, rows));
+    }
+
+    /**
      * "What to buy" box, one item per line. Items already known for the booth can be added with a tap.
      * keepChecked: in the route list a booth must not vanish just because its text was cleared.
      */
-    function buyField(b, { keepChecked = false, onEdit } = {}) {
+    function buyField(b, { keepChecked = false, goodsOpen = true, onEdit } = {}) {
       const input = h('textarea', { class: 'pl-buy', rows: 1, placeholder: '살 물건 적기 (한 줄에 하나씩)', 'aria-label': `${b.circleName}에서 살 물건` });
       const quick = h('div', { class: 'pl-quick' });
+      const goods = goodsList(b, goodsOpen, (t) => {
+        const lines = buyLines(b);
+        const at = lines.indexOf(t);
+        if (at >= 0) write(lines.filter((_, i) => i !== at).join('\n'));
+        else if (!hasLine(lines, t)) write([...lines, t].join('\n'));
+      });
+      // "책 ¥500 2권" is still the same item, with something added by hand
+      const hasLine = (lines, t) => lines.some((l) => l === t || l.startsWith(`${t} `));
       const grow = () => {
         input.style.height = 'auto';
         if (input.scrollHeight) input.style.height = `${input.scrollHeight + 2}px`;
       };
       const drawQuick = () => {
         const have = new Set(buyLines(b));
+        goods?.querySelectorAll('[data-text]').forEach((el) => el.setAttribute('aria-pressed', String(hasLine([...have], el.dataset.text))));
         quick.replaceChildren(
           ...(b.items || [])
             .map(itemText)
@@ -289,7 +330,7 @@
       });
       drawQuick();
       requestAnimationFrame(grow);
-      const el = h('div', { class: 'pl-buybox' }, input, quick);
+      const el = h('div', { class: 'pl-buybox' }, input, quick, goods || '');
       el.refresh = () => {
         if (document.activeElement === input || input.value === buyOf(b)) return;
         input.value = buyOf(b);
@@ -335,6 +376,7 @@
       checked: ['살 부스', isChecked],
       todo: ['아직 안 고름', (b) => listed(b) && b.images.length > 0 && !isChecked(b)],
       none: ['인포 없음', (b) => listed(b) && b.images.length === 0],
+      goods: ['판매 목록 있음', (b) => listed(b) && b.goods?.length > 0],
       team: ['👥 친구가 고른 부스', (b) => friendsOf(b).length > 0]
     };
 
@@ -464,7 +506,7 @@
         .filter((b) => inDay(b) && FILTERS[filter][1](b))
         .filter((b) => {
           if (!q) return true;
-          return [b.circleName, b.authorName, b.space, buyOf(b), memoOf(b), ...friendsOf(b).flatMap((p) => [p.label, ...linesOf(p, b)]), ...(b.items || []).map((i) => i.name)].join(' ').toLowerCase().includes(q);
+          return [b.circleName, b.authorName, b.space, buyOf(b), memoOf(b), ...friendsOf(b).flatMap((p) => [p.label, ...linesOf(p, b)]), ...(b.items || []).map((i) => i.name), ...(b.goods || []).flatMap((g) => [g.name, g.genre, g.note, g.tags])].join(' ').toLowerCase().includes(q);
         })
         .sort((a, b) => dayRank(dayOf(a)) - dayRank(dayOf(b)) || V.compareSpaces(a, b));
       observer.disconnect();
@@ -660,7 +702,7 @@
         );
         prevBtn.disabled = pos === 0;
         nextBtn.disabled = pos === list.length - 1;
-        buyRow.replaceChildren(...friendsOf(booth).map((p) => wantLine(p, booth)), buyField(booth, { onEdit: drawStrip }));
+        buyRow.replaceChildren(...friendsOf(booth).map((p) => wantLine(p, booth)), buyField(booth, { goodsOpen: false, onEdit: drawStrip }));
         canvas.style.visibility = 'hidden';
         status.hidden = false;
         status.textContent = '불러오는 중…';
@@ -1079,7 +1121,7 @@
         const lines = linesOf(p, b);
         return [
           crops.length ? h('div', { class: 'pl-crops' }, crops) : null,
-          p.me ? buyField(b, { keepChecked: true }) : lines.length ? h('ul', { class: 'pl-lines' }, lines.map((l) => h('li', null, l))) : null,
+          p.me ? buyField(b, { keepChecked: true, goodsOpen: false }) : lines.length ? h('ul', { class: 'pl-lines' }, lines.map((l) => h('li', null, l))) : null,
           !p.me && !crops.length && !lines.length ? h('div', { class: 'pl-hint' }, '살 물건을 적지 않았습니다. 무엇을 살지 물어봐 주세요.') : null
         ];
       };
@@ -1458,6 +1500,13 @@
         )
       );
 
+      /** Next to an empty box: what the circle sells, to choose from with a pen. */
+      const goodsNote = (b) => {
+        const named = (b.goods || []).filter((g) => g.name);
+        return named.length
+          ? h('p', { class: 'pl-doc-goods' }, h('b', null, '판매 목록 '), named.map((g) => [g.name, [g.isNew ? '신간' : '', g.size].filter(Boolean).join(' '), priceOf(g)].filter(Boolean).join(' ')).join(' / '))
+          : null;
+      };
       const buyRow = (st) => {
         const b = st.booth;
         const memo = p.me ? memoOf(b) : '';
@@ -1474,7 +1523,7 @@
               hasTeam() ? h('b', null, q === p ? `${q.name} (본인)` : q.name) : null,
               lines.length
                 ? h('ul', null, lines.map((l) => h('li', null, box(), h('span', null, l))))
-                : h('div', { class: 'pl-doc-blank' }, h('i'), h('i')),
+                : [h('div', { class: 'pl-doc-blank' }, h('i'), h('i')), goodsNote(b)],
               q === p && memo ? h('p', null, `메모: ${memo}`) : null
             )
           );

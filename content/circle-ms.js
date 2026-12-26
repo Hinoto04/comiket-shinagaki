@@ -855,7 +855,8 @@
 
     // Images: separate circle cut, shinagaki/announcement, and sample images
     let circleCutUrl = '';
-    const candidateImages = [];
+    const { goods, sheets, unread } = ShinagakiGoods.read(doc, baseUrl);
+    const candidateImages = sheets.map((s) => ({ ...s, source: 'circle.ms-announcement', sourceUrl: baseUrl, caption: '', isShinagaki: true, isSample: false }));
     const seenImg = new Set();
 
     for (const img of doc.querySelectorAll('img')) {
@@ -863,6 +864,7 @@
       if (!src || seenImg.has(src)) continue;
       if (/spacer|blank|icon|logo|btn|button|banner|favicon|avatar|1x1|loading|no[-_]?image|\/ads?\/|share|social|sns|sprite|badge|stamp|arrow|check|close|menu|dummy|pixel|qr/i.test(src)) continue;
       if (/circle\.ms\/.*(?:static|assets\/img\/common|images\/common|\/img\/common\/)/i.test(src)) continue;
+      if (ShinagakiGoods.holds(img)) continue; // read by ShinagakiGoods.read above
 
       const alt = (img.getAttribute('alt') || '').trim();
       const filePart = (() => {
@@ -886,6 +888,7 @@
         circleCutUrl = src;
         continue;
       }
+      if (ShinagakiGoods.isSitePart(src)) continue;
 
       // Check parent <a> linking to full-size image
       const linkParent = img.closest('a[href]');
@@ -930,7 +933,9 @@
         pixiv: [...pixivLinks],
         other: [...otherLinks]
       },
-      images: candidateImages
+      images: candidateImages,
+      goods,
+      goodsUnread: unread
     };
   }
 })();

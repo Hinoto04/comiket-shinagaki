@@ -36,6 +36,7 @@ function toPlannerBooth(b) {
     visited: Boolean(b.visited),
     waiting: (b.images || []).some((im) => im.approved !== true),
     items: b.items || [],
+    goods: b.goods || [],
     images: (b.images || [])
       .filter((im) => im.approved === true && im.url)
       .map((im) => ({ key: im.url, title: im.title || '', source: im.source || '', sourceUrl: im.sourceUrl || '' }))

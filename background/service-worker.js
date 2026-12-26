@@ -16,7 +16,7 @@ import {
 } from '../lib/storage.js';
 import { extractPixivUserId, extractXHandle } from '../lib/scoring.js';
 import { comiketNumber, verdictRank } from '../lib/info-filter.js';
-import { boothStatus, hasAdopted, refilterBooth, screenPost, titleVerdict } from '../lib/screening.js';
+import { boothStatus, dropSiteParts, hasAdopted, isSignedUrl, refilterBooth, screenPost, titleVerdict } from '../lib/screening.js';
 import { collectFromPixiv, readAuthorProfile } from '../lib/pixiv-client.js';
 import { mentionsSpace, sameName, sharesPicture, textEvidence } from '../lib/author-match.js';
 import { fetchAndCacheImage, inspectImage, smallCopy } from '../lib/image-fetcher.js';
@@ -145,7 +145,7 @@ async function scanCircleMsTab(tabId, followPagination = true) {
   } catch {
     await chrome.scripting.executeScript({
       target: { tabId: targetTab.id },
-      files: ['content/circle-ms.js']
+      files: ['content/goods.js', 'content/circle-ms.js']
     });
   }
 
@@ -156,8 +156,10 @@ async function scanCircleMsTab(tabId, followPagination = true) {
       return { ok: false, error: parsed?.error || '부스 상세 정보를 읽지 못했습니다.' };
     }
     const existing = await getBooth(parsed.id);
+    await keepCovers(parsed.goods);
     const merged = mergeBoothRecord(existing, parsed);
-    applyCircleMsImages(merged, parsed, await getSettings());
+    dropSiteParts(merged, await getMarkedUrls());
+    await applyCircleMsImages(merged, parsed, await getSettings());
     await putBooth(merged);
     await log('info', `부스 1건 추가/갱신: ${merged.circleName} (${merged.space || merged.id})`, merged.id);
     return { ok: true, count: 1, mode: 'detail', booth: merged };
@@ -169,7 +171,7 @@ async function scanCircleMsTab(tabId, followPagination = true) {
     } catch {
       await chrome.scripting.executeScript({
         target: { tabId },
-        files: ['content/circle-ms.js']
+        files: ['content/goods.js', 'content/circle-ms.js']
       });
     }
   };
@@ -441,7 +443,12 @@ async function prepareAndStartCollection(options) {
     : null;
 
   let targets = allBooths.filter((b) => (targetIds ? targetIds.has(String(b.id)) : true));
-  if (options.skipAdopted) targets = targets.filter((b) => !hasAdopted(b));
+  if (options.goodsOnly) targets = targets.filter((b) => b.circleUrl);
+  else if (options.skipAdopted) targets = targets.filter((b) => !hasAdopted(b));
+
+  if (targets.length === 0 && options.goodsOnly) {
+    return { ok: false, error: 'circle.ms 주소가 있는 부스가 없습니다. 즐겨찾기를 스캔해 가져온 부스만 읽을 수 있습니다.', reason: 'NO_CIRCLE_URL' };
+  }
 
   if (targets.length === 0) {
     const msg = `부스 ${allBooths.length}곳 모두 채택한 인포가 있어 찾을 부스가 없습니다. 다시 찾으려면 대시보드에서 [채택한 부스 건너뛰기]를 끄거나 부스의 [재수집]을 누르세요.`;
@@ -449,7 +456,7 @@ async function prepareAndStartCollection(options) {
     return { ok: false, error: msg, reason: 'ALL_RESOLVED' };
   }
 
-  if (options.skipAdopted && targets.length < allBooths.length) {
+  if (options.skipAdopted && !options.goodsOnly && targets.length < allBooths.length) {
     await log('info', `이미 인포를 채택한 ${allBooths.length - targets.length}곳은 건너뜁니다.`);
   }
   startCollectionJob(targets, options)
@@ -472,7 +479,8 @@ async function startCollectionJob(targets, options) {
     startedAt: Date.now()
   };
   broadcast({});
-  await log('info', `수집 시작: 총 ${targets.length}개 부스 (circle.ms=${settings.sources.circleMs}, pixiv=${settings.sources.pixiv}, X=${settings.sources.x})`);
+  if (options.goodsOnly) await log('info', `판매 목록 읽기 시작: 부스 ${targets.length}곳의 circle.ms 페이지만 봅니다.`);
+  else await log('info', `수집 시작: 총 ${targets.length}개 부스 (circle.ms=${settings.sources.circleMs}, pixiv=${settings.sources.pixiv}, X=${settings.sources.x})`);
 
   let xWorkerTabId = null;
   let circleMsWorkerTabId = null;
@@ -496,11 +504,12 @@ async function startCollectionJob(targets, options) {
 
       try {
         // Step 1: circle.ms booth detail
-        if (settings.sources.circleMs && booth.circleUrl) {
+        if ((settings.sources.circleMs || options.goodsOnly) && booth.circleUrl) {
           runState.phase = 'circle.ms';
           broadcast({});
           const res = await fetchCircleMsDetail(booth, settings, () => circleMsWorkerTabId, (id) => { circleMsWorkerTabId = id; });
           if (res.data) {
+            await keepCovers(res.data.goods);
             booth = mergeBoothRecord(booth, res.data);
             // Titles are matched against the event code, so an old saved code would find nothing
             if (comiketNumber(res.data.eventCode) > (comiketNumber(settings.eventCode) ?? Infinity)) {
@@ -509,7 +518,7 @@ async function startCollectionJob(targets, options) {
             }
             await refilterExisting(booth);
             const r = await applyCircleMsImages(booth, res.data, settings);
-            const detail = `${res.detail}${res.imageCount ? ` 중 인포 ${r.kept}장` : ''}`;
+            const detail = `${res.detail}${res.imageCount ? ` 중 인포 ${r.kept}장` : ''}${goodsDetail(res.data)}`;
             booth.attempts.circleMs = {
               status: r.kept > 0 ? 'found' : 'no_image',
               detail,
@@ -519,8 +528,19 @@ async function startCollectionJob(targets, options) {
           } else {
             booth.attempts.circleMs = { status: 'error', detail: res.detail, ts: Date.now() };
             await log('warn', `[circle.ms] ${booth.circleName}: ${res.detail}`, booth.id);
+            if (options.goodsOnly && res.needsLogin) {
+              await log('error', 'circle.ms에 로그인한 뒤 다시 눌러 주세요.');
+              break;
+            }
           }
           await sleep(jitter(settings.circleMs.delayMs || 900));
+        }
+
+        if (options.goodsOnly) {
+          if (hasAdopted(booth)) Object.assign(booth, { status: boothStatus(booth), needsPrompt: false });
+          await putBooth(booth);
+          broadcast({ updatedBooth: booth });
+          continue;
         }
 
         if (runState.stopRequested) {
@@ -659,8 +679,7 @@ async function fetchCircleMsDetail(booth, settings, getTabId, setTabId) {
 
     if (parsed?.ok && parsed.data && !parsed.data.isLoginWall) {
       const d = parsed.data;
-      const hasUsefulData = Boolean(d.space || d.links?.x?.length || d.links?.pixiv?.length || d.images?.length);
-      if (hasUsefulData || !settings.circleMs.useTabFallback) {
+      if (hasDetail(d) || !settings.circleMs.useTabFallback) {
         return {
           data: d,
           imageCount: d.images?.length || 0,
@@ -670,7 +689,7 @@ async function fetchCircleMsDetail(booth, settings, getTabId, setTabId) {
     }
 
     if (parsed?.data?.isLoginWall) {
-      return { data: null, imageCount: 0, detail: 'circle.ms 로그인이 필요합니다.' };
+      return { data: null, imageCount: 0, needsLogin: true, detail: 'circle.ms 로그인이 필요합니다.' };
     }
 
     // Fallback: SPA / dynamic rendering via a single reused inactive tab
@@ -684,8 +703,7 @@ async function fetchCircleMsDetail(booth, settings, getTabId, setTabId) {
         await chrome.tabs.update(tabId, { url: booth.circleUrl });
       }
       await waitForTabLoad(tabId, 12000);
-      await sleep(1400);
-      const tabRes = await chrome.tabs.sendMessage(tabId, { type: 'CIRCLE_MS_PARSE_DETAIL' });
+      const tabRes = await readDetailTab(tabId, booth.circleUrl);
       if (tabRes?.ok && !tabRes.isLoginWall) {
         return {
           data: tabRes,
@@ -698,6 +716,41 @@ async function fetchCircleMsDetail(booth, settings, getTabId, setTabId) {
     return { data: parsed?.data || null, imageCount: 0, detail: '상세 데이터 추출 제한됨' };
   } catch (err) {
     return { data: null, imageCount: 0, detail: err.message };
+  }
+}
+
+const hasDetail = (d) => Boolean(d.space || d.links?.x?.length || d.links?.pixiv?.length || d.images?.length || d.goods?.length);
+
+/** The page fills itself in after loading, sooner or later: look again until this booth is there. */
+async function readDetailTab(tabId, url) {
+  const wanted = url.match(/(?<!Perma)\/Circle\/(\d+)/i)?.[1];
+  let last = null;
+  for (let i = 0; i < 10; i++) {
+    await sleep(700);
+    const res = await chrome.tabs.sendMessage(tabId, { type: 'CIRCLE_MS_PARSE_DETAIL' }).catch(() => null); // between two pages
+    if (!res?.ok || (wanted && res.id && res.id !== wanted)) continue; // still the booth before this one
+    last = res;
+    if (res.isLoginWall || hasDetail(res)) break;
+  }
+  return last;
+}
+
+function goodsDetail(d) {
+  if (d.goods?.length) return ` / 판매 목록 ${d.goods.filter((g) => g.name).length}개`;
+  return d.goodsUnread ? ' / 판매 목록이 있지만 형식을 읽지 못함' : '';
+}
+
+/**
+ * circle.ms gives out addresses of its pictures that stop working after an hour or two, so covers are
+ * stored right away, under the address without its expiring part. No cover is fine: the item stays.
+ */
+async function keepCovers(goods) {
+  for (const g of goods || []) {
+    const { coverUrl } = g;
+    delete g.coverUrl;
+    if (!coverUrl) continue;
+    const key = coverUrl.split('?')[0];
+    if (await fetchAndCacheImage(coverUrl, { key, maxWidth: 400 }).catch(() => null)) g.cover = key;
   }
 }
 
@@ -891,10 +944,17 @@ async function screenXPosts(booth, handle, found, settings, { adopt = true, limi
 /** circle.ms images have no post title, so only a label, file name or heading saying お品書き counts. */
 async function applyCircleMsImages(booth, parsed, settings) {
   const total = { kept: 0, adopted: 0, dropped: 0 };
-  for (const img of parsed.images || []) {
-    const verdict = img.isShinagaki
-      ? { ok: true, level: 'sheet', reason: '제목에 お品書き' }
-      : titleVerdict({ title: img.title || '' }, settings);
+  for (const found of parsed.images || []) {
+    let img = found;
+    if (isSignedUrl(img.url)) {
+      const key = img.url.split('?')[0];
+      const saved = await fetchAndCacheImage(img.url, { key, maxWidth: settings.images.maxWidth, jpegQuality: settings.images.jpegQuality }).catch(() => null);
+      if (!saved) continue; // its address will not work later either
+      img = { ...img, url: key, thumbUrl: key };
+    }
+    let verdict = titleVerdict({ title: img.title || '' }, settings);
+    // The page also shows the author's older pixiv posts: a title naming another event is not overruled
+    if (!verdict.ok && img.isShinagaki && !/^다른 행사/.test(verdict.reason)) verdict = { ok: true, level: 'sheet', reason: '제목에 お品書き' };
     const image = {
       url: img.url,
       thumbUrl: img.thumbUrl || img.url,

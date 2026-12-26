@@ -123,7 +123,7 @@ function getFilteredBooths() {
     if (st === 'missing' && b.status !== 'missing' && b.status !== 'error') return false;
     if (st === 'prompt' && !(b.needsPrompt || b.status === 'missing' || b.status === 'candidate' || b.status === 'error')) return false;
     if (q) {
-      const hay = [b.circleName, b.authorName, b.space, b.day, b.memo, b.circleComment]
+      const hay = [b.circleName, b.authorName, b.space, b.day, b.memo, b.circleComment, ...(b.goods || []).map((g) => `${g.name} ${g.tags}`)]
         .join(' ')
         .toLowerCase();
       if (!hay.includes(q)) return false;
@@ -193,7 +193,7 @@ function renderGrid() {
           </div>`
         : '';
 
-      const itemsHtml = filteredHtml(b) + ((b.items || []).length
+      const itemsHtml = goodsHtml(b) + filteredHtml(b) + ((b.items || []).length
         ? `<div class="items-mini"><strong>품목 ${b.items.length}개:</strong> ${b.items
             .slice(0, 4)
             .map((it) => `${esc(it.name)}(${it.price ? '¥' + it.price.toLocaleString() : '-'})`)
@@ -283,7 +283,8 @@ function renderViewerGrid() {
     if (q) {
       const hay = [
         b.circleName, b.authorName, b.space, b.day, b.memo,
-        ...(b.items || []).map((it) => `${it.name} ${it.note}`)
+        ...(b.items || []).map((it) => `${it.name} ${it.note}`),
+        ...(b.goods || []).map((g) => `${g.name} ${g.note} ${g.tags}`)
       ].join(' ').toLowerCase();
       if (!hay.includes(q)) return false;
     }
@@ -348,13 +349,13 @@ function renderViewerGrid() {
           </div>`
         : '';
 
-      const itemsTableHtml = (b.items || []).length
+      const itemsTableHtml = ((b.items || []).length
         ? `<table class="items-table"><thead><tr><th>품목</th><th>구분</th><th class="price">가격</th></tr></thead><tbody>
             ${b.items
               .map((it) => `<tr><td>${esc(it.name)}${it.note ? ` <span style="color:var(--muted)">(${esc(it.note)})</span>` : ''}</td><td>${esc(it.type || '-')}</td><td class="price">${it.price ? '¥' + Number(it.price).toLocaleString() : '-'}</td></tr>`)
               .join('')}
           </tbody></table>`
-        : '';
+        : '') + goodsHtml(b, true);
 
       return `<article class="vcard ${b.visited ? 'visited' : ''}">
         <div class="bcard-head">
@@ -450,6 +451,24 @@ async function decideAccount(boothId, handle, same) {
   b.needsPrompt = b.status === 'missing' || b.status === 'candidate';
   await putBooth(b);
   await reloadData();
+}
+
+/** What the circle registered for sale on its circle.ms page. */
+function goodsHtml(b, open = false) {
+  const goods = b.goods || [];
+  if (!goods.length) return '';
+  const pages = (g) => (/^\d+$/.test(g.pages || '') ? `${g.pages}쪽` : g.pages);
+  return `<details class="goods" ${open ? 'open' : ''}>
+    <summary>📋 circle.ms 판매 목록 ${goods.filter((g) => g.name).length || goods.length}개</summary>
+    <table class="items-table"><thead><tr><th>이름</th><th>사이즈</th><th class="price">가격</th></tr></thead><tbody>
+      ${goods
+        .map((g) => {
+          const cover = cachedImages.get(g.cover);
+          return `<tr><td>${cover ? `<img class="good-cover" src="${esc(cover)}" alt="" loading="lazy" />` : ''}${g.isNew ? '🆕 ' : ''}${esc(g.name)}${g.note ? `<div class="good-note">${esc(g.note)}</div>` : ''}</td><td>${esc([g.size, pages(g)].filter(Boolean).join(' ') || '-')}</td><td class="price">${g.price ? '¥' + Number(g.price).toLocaleString() : esc(g.priceText || '-')}</td></tr>`;
+        })
+        .join('')}
+    </tbody></table>
+  </details>`;
 }
 
 function filteredHtml(b) {
@@ -614,6 +633,7 @@ function renderCollectScope() {
 function applyRunState(state) {
   el('skipAdopted').disabled = state.running;
   el('collectBtn').disabled = state.running;
+  el('goodsBtn').disabled = state.running;
   el('refilterBtn').disabled = state.running;
   el('stopBtn').style.display = state.running ? 'inline-flex' : 'none';
   el('progressBar').style.display = state.running ? 'block' : 'none';
@@ -778,6 +798,10 @@ function bindEvents() {
       options: { skipAdopted: el('skipAdopted').checked }
     });
     if (!res?.ok) alert(res?.error || '수집 시작 실패');
+  };
+  el('goodsBtn').onclick = async () => {
+    const res = await chrome.runtime.sendMessage({ type: 'START_COLLECTION', options: { goodsOnly: true } });
+    if (!res?.ok) alert(res?.error || '시작하지 못했습니다.');
   };
   el('skipAdopted').onchange = async () => {
     settings = await saveSettings({ collect: { skipAdopted: el('skipAdopted').checked } });

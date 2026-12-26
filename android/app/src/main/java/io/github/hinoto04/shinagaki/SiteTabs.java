@@ -387,9 +387,10 @@ final class SiteTabs {
         if (host == null || !"https".equals(uri.getScheme())) return null;
         switch (host) {
             case "webcatalog.circle.ms":
+            case "classic-webcatalog.circle.ms":
             case "webcatalog-free.circle.ms":
             case "myportal.circle.ms":
-                return reader("content/circle-ms.js");
+                return reader("content/goods.js", "content/circle-ms.js");
             case "x.com":
                 return reader("content/x.js");
             default:
@@ -397,8 +398,12 @@ final class SiteTabs {
         }
     }
 
-    private String reader(String file) {
-        return readers.computeIfAbsent(file, f -> asset("app/native/page-frame.js").replace("/* READER */", asset(f)));
+    private String reader(String... files) {
+        return readers.computeIfAbsent(files[files.length - 1], f -> {
+            StringBuilder all = new StringBuilder();
+            for (String file : files) all.append(asset(file)).append('\n');
+            return asset("app/native/page-frame.js").replace("/* READER */", all);
+        });
     }
 
     private String asset(String path) {
