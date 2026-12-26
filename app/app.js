@@ -1,5 +1,5 @@
 // Phone app: the shared planner plus what a phone needs — installing, handing files over, adding booths.
-import { setFileSaver } from '../lib/platform.js';
+import { isAndroidApp, setFileSaver } from '../lib/platform.js';
 import { decodeText, parseImportedText } from '../lib/scoring.js';
 import { clearAllBooths, clearAllPlans, clearCachedImages, clearTeam, getAllBooths, mergeBoothRecord, putManyBooths } from '../lib/storage.js';
 import { h, panelTools } from '../ui/dom.js';
@@ -11,7 +11,8 @@ const el = (id) => document.getElementById(id);
 const ua = navigator.userAgent;
 const isAndroid = /Android/i.test(ua);
 const isApple = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
-const isInstalled = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const native = isAndroidApp ? await import('./native/native.js') : null;
+const isInstalled = isAndroidApp || matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const inMessenger = /KAKAOTALK|Line\/|FBAN|FBAV|Instagram|NAVER\(inapp/i.test(ua);
 
 // The browser may offer installing before the page is ready to show the button.
@@ -27,7 +28,30 @@ addEventListener('beforeinstallprompt', (e) => {
 // Sharing has to start from a tap, and making a file can take longer than a tap counts for. So the
 // finished file waits in a sheet for the user to send or save it.
 const ANDROID_SHARE_LIMIT = 50 * 1024 * 1024;
-setFileSaver(
+async function saveNatively(blob, filename) {
+  const out = await native.handOver(blob, filename);
+  await new Promise((resolve) => {
+    const note = h('p', { role: 'status' }, '구글 드라이브나 메신저로 바로 보내거나, 휴대폰에 저장할 수 있습니다.');
+    const save = async () => {
+      try {
+        if (await out.save()) note.textContent = '저장했습니다.';
+      } catch (err) {
+        note.textContent = err.message;
+      }
+    };
+    const close = openSheet(
+      [
+        h('h2', null, '파일이 준비되었습니다'),
+        h('p', null, `${filename} (${(blob.size / 1024 / 1024).toFixed(1)}MB)`),
+        note,
+        h('div', { class: 'app-actions' }, button('📤 보내기', out.send, 'on'), button('💾 휴대폰에 저장', save), button('닫기', () => close()))
+      ],
+      resolve
+    );
+  });
+}
+if (native) setFileSaver(saveNatively);
+else setFileSaver(
   (blob, filename) =>
     new Promise((resolve) => {
       // Android browsers pass on only a few file types; plain text is one of them. Its content stays the same.
@@ -174,12 +198,12 @@ function settingsCard() {
 const offline = h('p', null, '인터넷 없이 쓸 준비를 하고 있습니다…');
 const storage = h('p');
 const update = h('div');
-el('device').prepend(update, installCard() || '');
+el('device').prepend(update, native ? native.collectCard(host) : installCard() || '');
 el('device').append(boothCard(), settingsCard(), h('footer', { class: 'app-foot' }, offline, storage, h('p', null, '데이터는 이 휴대폰에만 저장되며 개발자에게 보내지 않습니다. 비공식 앱으로, 코믹마켓 준비회·circle.ms·pixiv·X와 관계가 없습니다.')));
 
 async function showStorage() {
   const [{ usage = 0 } = {}, kept] = await Promise.all([navigator.storage?.estimate?.(), navigator.storage?.persisted?.()]);
-  storage.textContent = `저장 공간 ${(usage / 1024 / 1024).toFixed(0)}MB 사용 중${kept ? '' : '. 휴대폰 공간이 부족하면 브라우저가 지울 수 있으니, PC나 드라이브의 원본 파일을 남겨 두세요.'}`;
+  storage.textContent = `저장 공간 ${(usage / 1024 / 1024).toFixed(0)}MB 사용 중${kept || native ? '' : '. 휴대폰 공간이 부족하면 브라우저가 지울 수 있으니, PC나 드라이브의 원본 파일을 남겨 두세요.'}`;
 }
 showStorage();
 document.querySelector('#viewTabs [data-view="device"]').addEventListener('click', showStorage);
@@ -187,7 +211,8 @@ document.querySelector('#viewTabs [data-view="device"]').addEventListener('click
 host.show(host.hasData() ? localStorage.getItem('shinagaki-view') : 'device');
 
 // ---------- offline copy and updates ----------
-if ('serviceWorker' in navigator) {
+if (native) offline.textContent = '✅ 인터넷이 없어도 열립니다. 인포를 모을 때만 인터넷이 필요합니다.';
+else if ('serviceWorker' in navigator) {
   const offer = (worker) => {
     document.querySelector('#viewTabs [data-view="device"]').classList.add('badge');
     update.replaceChildren(

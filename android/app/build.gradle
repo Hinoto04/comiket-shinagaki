@@ -1,0 +1,75 @@
+import javax.inject.Inject
+
+plugins {
+    id 'com.android.application'
+}
+
+/** The pages and the collector are the same files as in the web app and the extension. */
+abstract class CopyWeb extends DefaultTask {
+    @InputFiles
+    @PathSensitive(PathSensitivity.RELATIVE)
+    abstract ConfigurableFileCollection getWebFiles()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutput()
+
+    @Inject
+    abstract FileSystemOperations getFiles()
+
+    @TaskAction
+    void copy() {
+        files.sync {
+            from(webFiles.asFileTree)
+            into(output)
+        }
+    }
+}
+
+def web = fileTree(rootDir.parentFile) {
+    include 'app/**', 'lib/**', 'ui/**', 'background/**', 'content/**', 'offscreen/**'
+    exclude 'app/build.sh', 'app/sw.js'
+}
+
+android {
+    namespace = 'io.github.hinoto04.shinagaki'
+    compileSdk = 37
+
+    defaultConfig {
+        applicationId = 'io.github.hinoto04.shinagaki'
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 1
+        versionName = '0.1'
+    }
+    buildTypes {
+        debug {
+            applicationIdSuffix = '.debug'
+        }
+        // To hand out for trying: like a release, but it can stay next to the real app later
+        trial {
+            initWith(release)
+            applicationIdSuffix = '.trial'
+            versionNameSuffix = '-trial'
+            signingConfig = signingConfigs.debug
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        def copy = tasks.register("copyWebFor${variant.name.capitalize()}", CopyWeb) {
+            webFiles.from(web)
+        }
+        variant.sources.assets.addGeneratedSourceDirectory(copy) { it.output }
+    }
+}
+
+dependencies {
+    implementation 'androidx.activity:activity:1.13.1'
+    implementation 'androidx.core:core:1.20.0'
+    implementation 'androidx.webkit:webkit:1.18.0'
+}

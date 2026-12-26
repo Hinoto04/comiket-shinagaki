@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">시나가키 시험판</string>
+    <string name="close">닫기</string>
+    <string name="desktop_page">PC 화면</string>
+    <string name="mobile_page">모바일 화면</string>
+</resources>
