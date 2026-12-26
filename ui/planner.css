@@ -83,7 +83,43 @@ html.pl-lock { overflow: hidden; }
 .pl-empty h3 { margin: 0 0 8px; color: var(--pl-text); }
 
 .pl-space { font-weight: 800; white-space: nowrap; }
-.pl-dot { display: inline-block; width: 9px; height: 9px; margin-right: 5px; border-radius: 50%; }
+.pl-dot { display: inline-block; flex: none; width: 9px; height: 9px; margin-right: 5px; border-radius: 50%; }
+
+/* Friends */
+.pl-team { max-width: 860px; margin: 0 auto; }
+.pl-team[hidden], .pl-root[hidden] { display: none; }
+.pl-team-card { margin-bottom: 14px; padding: 16px; border: 1px solid var(--pl-line); border-radius: 14px; background: var(--pl-card); }
+.pl-team-card h2 { margin: 0 0 6px; font-size: 1.05rem; }
+.pl-team-card p { margin: 0 0 12px; color: var(--pl-muted); font-size: 0.88rem; }
+.pl-team-card label { font-size: 0.88rem; font-weight: 700; }
+.pl-team-card .pl-search { max-width: 220px; background: var(--pl-bg); }
+.pl-members { display: grid; gap: 8px; margin-top: 12px; }
+.pl-members:empty { display: none; }
+.pl-member { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; padding: 10px 12px; border: 1px solid var(--pl-line); border-radius: 10px; font-size: 0.88rem; }
+.pl-member .pl-btn { margin-left: auto; }
+.pl-team-result:not(:empty) { padding: 10px 14px; border: 1px solid var(--pl-ok); border-radius: 10px; font-size: 0.88rem; overflow-wrap: anywhere; }
+.pl-team-result.bad { border-color: var(--pl-buy); }
+.pl-team-result p { margin: 2px 0; }
+.pl-want { display: flex; flex-wrap: wrap; gap: 0 8px; font-size: 0.84rem; overflow-wrap: anywhere; }
+.pl-wants { display: grid; gap: 3px; min-width: 0; }
+.pl-tile .pl-wants { padding: 4px 12px 0; }
+.pl-overlay .pl-ring.other { stroke-dasharray: 8 5; }
+.pl-people .pl-chip.on .pl-dot { box-shadow: 0 0 0 1.5px #fff; }
+.pl-split { display: grid; gap: 10px; padding: 12px 14px; border: 1px solid var(--pl-line); border-radius: 12px; background: var(--pl-elev); }
+.pl-split fieldset { display: flex; flex-direction: row; justify-content: flex-start; align-items: center; gap: 8px 18px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.pl-split legend { padding: 0 0 6px; color: var(--pl-text); font-size: 0.88rem; font-weight: 700; }
+.pl-split legend small { margin-left: 8px; color: var(--pl-muted); font-weight: 400; }
+.pl-goer { display: flex; align-items: center; gap: 10px; }
+.pl-seg { display: inline-flex; overflow: hidden; border: 1px solid var(--pl-line); border-radius: 9px; }
+.pl-seg button { min-width: 44px; min-height: 36px; padding: 4px 12px; border: 0; background: none; font-size: 0.84rem; font-weight: 700; }
+.pl-seg button.on { background: var(--pl-accent); }
+.pl-root .pl-seg button.on { color: #fff; }
+.pl-split-text { flex: 1 1 260px; font-size: 0.86rem; }
+.pl-for { display: grid; gap: 6px; padding-left: 10px; border-left: 3px solid var(--pl-line); }
+.pl-for-name { display: flex; align-items: center; font-size: 0.86rem; }
+.pl-lines { margin: 0; padding-left: 18px; font-size: 0.94rem; overflow-wrap: anywhere; }
+.pl-give-label { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; font-weight: 600; }
+.pl-give { min-height: 34px; max-width: 190px; padding: 3px 6px; border: 1px solid var(--pl-line); border-radius: 9px; background: var(--pl-bg); color: var(--pl-text); font: inherit; }
 
 /* Gallery */
 .pl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 14px; }
@@ -265,8 +301,10 @@ html.pl-lock { overflow: hidden; }
 .pl-stop.flash { background: rgba(59, 130, 246, 0.25); }
 .pl-stop.done .pl-no { background: #64748b; }
 .pl-stop.done strong { color: var(--pl-muted); text-decoration: line-through; }
-.pl-stop.done .pl-crops, .pl-stop.done .pl-buybox, .pl-stop.done .pl-memo { display: none; }
+.pl-stop.done .pl-crops, .pl-stop.done .pl-buybox, .pl-stop.done .pl-memo, .pl-stop.done .pl-for { display: none; }
 .pl-no { flex: none; display: grid; place-items: center; min-width: 30px; height: 30px; padding: 0 6px; border-radius: 999px; background: var(--pl-buy); color: #fff; font-weight: 800; font-size: 0.88rem; }
+.pl-nos { flex: none; display: grid; gap: 4px; }
+.pl-no.none { background: none; border: 2px dashed var(--pl-buy); color: var(--pl-text); }
 .pl-stop-main { flex: 1; min-width: 0; display: grid; gap: 8px; }
 .pl-stop-head { display: flex; flex-wrap: wrap; gap: 0 10px; align-items: baseline; overflow-wrap: anywhere; }
 .pl-stop-head .pl-space { font-size: 1.08rem; }
@@ -322,6 +360,8 @@ html.pl-lock { overflow: hidden; }
 .pl-doc-who > div { min-width: 0; overflow-wrap: anywhere; }
 .pl-doc-who strong { font-size: 12pt; white-space: nowrap; }
 .pl-doc-who small, .pl-doc-buy p { color: var(--pl-muted); font-size: 8.5pt; }
+.pl-doc-things { flex: 1 1 60mm; display: grid; gap: 3mm; min-width: 0; }
+.pl-doc-for { display: flex; gap: 4mm; }
 .pl-doc-crops { flex: 0 1 auto; display: flex; flex-wrap: wrap; gap: 2mm; max-width: 58mm; }
 .pl-doc-crop { max-width: 100%; border: 1px solid var(--pl-line); border-radius: 1mm; }
 .pl-doc-nocrop { color: var(--pl-muted); font-size: 8.5pt; }
@@ -336,8 +376,8 @@ html.pl-lock { overflow: hidden; }
 @media screen and (max-width: 720px) {
   .pl-paper { padding: 16px; }
   .pl-doc-order { columns: 1; }
-  .pl-doc-row { flex-wrap: wrap; }
-  .pl-doc-who, .pl-doc-buy { flex-basis: 100%; }
+  .pl-doc-row, .pl-doc-for { flex-wrap: wrap; }
+  .pl-doc-who, .pl-doc-things, .pl-doc-buy { flex-basis: 100%; }
   .pl-doc-crops { max-width: 100%; }
 }
 
@@ -346,6 +386,7 @@ html.pl-lock { overflow: hidden; }
   .pl-tile-head { padding: 8px 9px 2px; }
   .pl-tile-foot { padding: 2px 9px 6px; }
   .pl-tile .pl-buybox { padding: 0 9px 10px; }
+  .pl-tile .pl-wants { padding: 4px 9px 0; }
   .pl-buy { font-size: 16px; } /* smaller text makes iOS zoom in on focus */
   .pl-summary { margin-left: 0; flex-basis: 100%; }
   .pl-vtools { justify-content: center; }
@@ -369,6 +410,6 @@ html.pl-lock { overflow: hidden; }
   .pl-doc-part + .pl-doc-part { margin-top: 0; break-before: page; }
   .pl-doc-head, .pl-paper h2 { break-after: avoid; }
   .pl-doc-map, .pl-doc-part.route .pl-doc-zone { break-inside: avoid; }
-  .pl-bar, .pl-stop-actions, .pl-zone-head .pl-group { display: none !important; }
+  .pl-bar, .pl-split, .pl-stop-actions, .pl-zone-head .pl-group { display: none !important; }
   .pl-stop { break-inside: avoid; }
 }

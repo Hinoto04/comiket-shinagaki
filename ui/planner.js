@@ -1,4 +1,4 @@
-// Extension host page for the shopping planner (gallery → circle → route).
+// Extension host page for the shopping planner (gallery → circle → route, alone or with friends).
 import { COLOR_TAG_MAP } from '../lib/constants.js';
 import {
   getAllBooths,
@@ -7,12 +7,14 @@ import {
   getCachedImage,
   getPlannerPrefs,
   getSettings,
+  getTeam,
   putBooth,
   savePlan,
   savePlannerPrefs,
   saveSettings
 } from '../lib/storage.js';
 import { exportReport } from '../lib/export-report.js';
+import { mountTeamPanel } from './team-panel.js';
 
 const el = (id) => document.getElementById(id);
 
@@ -71,11 +73,14 @@ function layoutNotice(onFixed) {
 let settings = await getSettings();
 const plans = await getAllPlans();
 let booths = await loadBooths();
+let team = await getTeam();
 const boothOf = (id) => booths.find((b) => b.id === id);
 
 const planner = globalThis.ShinagakiPlanner.mount(el('planner'), {
   booths,
   plans,
+  team,
+  meSuffix: ' (나)',
   prefs: await getPlannerPrefs(),
   eventCode: settings.eventCode,
   resolveSrc,
@@ -96,19 +101,39 @@ const planner = globalThis.ShinagakiPlanner.mount(el('planner'), {
   layoutNotice: layoutNotice(() => planner.setData({ booths, eventCode: settings.eventCode }))
 });
 
+const teamPanel = mountTeamPanel(el('team'), {
+  ownPicks: () => Object.keys(plans).filter((id) => plans[id].checked).map(dayOf).filter(Boolean),
+  dayOf: (id) => dayOf(id) || '미분류',
+  colorOf: (id) => planner.colorOf(id),
+  changed: async () => {
+    settings = await getSettings();
+    [booths, team] = await Promise.all([loadBooths(), getTeam()]);
+    planner.setData({ booths, team, prefs: await getPlannerPrefs(), eventCode: settings.eventCode });
+    await teamPanel.refresh();
+  },
+  openRoute: () => {
+    planner.setData({ prefs: { person: 'all' } });
+    show('route');
+  }
+});
+const dayOf = (id) => (boothOf(id) || team.booths[id])?.day;
+
 function show(view) {
   document.querySelectorAll('#viewTabs .tab').forEach((t) => {
     t.classList.toggle('active', t.dataset.view === view);
     t.setAttribute('aria-pressed', String(t.dataset.view === view));
   });
   location.replace(`#${view}`);
-  planner.show(view);
+  el('planner').hidden = view === 'team';
+  el('team').hidden = view !== 'team';
+  if (view === 'team') teamPanel.refresh();
+  else planner.show(view);
   window.scrollTo(0, 0);
 }
 document.querySelectorAll('#viewTabs .tab').forEach((t) => {
   t.onclick = () => show(t.dataset.view);
 });
-show(location.hash === '#route' ? 'route' : 'gallery');
+show(['#route', '#team'].includes(location.hash) ? location.hash.slice(1) : 'gallery');
 
 // Infos may keep arriving while the user is choosing; never swap the page under their hands.
 chrome.runtime.onMessage.addListener((msg) => {

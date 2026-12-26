@@ -15,6 +15,7 @@ import {
   putCachedImage,
   deletePlan,
   clearAllPlans,
+  clearTeam,
   mergeBoothRecord,
   dedupeStrings
 } from '../lib/storage.js';
@@ -925,9 +926,10 @@ function bindEvents() {
   };
 
   el('clearAllDataBtn').onclick = async () => {
-    if (!confirm('저장된 모든 부스 정보, 캐시된 이미지, 살 물건 표시(동그라미·체크)를 삭제할까요?')) return;
+    if (!confirm('저장된 모든 부스 정보, 캐시된 이미지, 살 물건 표시(동그라미·체크), 친구에게 받은 목록을 삭제할까요?')) return;
     await clearAllBooths();
     await clearAllPlans();
+    await clearTeam();
     await clearCachedImages();
     closeModal('settingsModal');
     await reloadData();

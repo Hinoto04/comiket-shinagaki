@@ -7,6 +7,7 @@
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const DAY_ORDER = ['1일차', '2일차', '3일차', '4일차', '미분류'];
   const TAP_PX = 10;
+  const PERSON_COLORS = ['#e11d48', '#2563eb', '#047857', '#b45309', '#7c3aed', '#0e7490', '#be185d', '#4d7c0f', '#475569', '#9a3412'];
 
   function h(tag, props, ...kids) {
     const node = document.createElement(tag);
@@ -27,6 +28,7 @@
     return node;
   }
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const dayOf = (b) => b.day || '미분류';
   const dayRank = (d) => (DAY_ORDER.includes(d) ? DAY_ORDER.indexOf(d) : 99);
 
   /**
@@ -34,17 +36,21 @@
    *   booths:   [{ id, circleName, authorName, day, hall, space, colorHex, circleUrl, cut, items, images:[{ key, title, source, sourceUrl }] }],
    *   plans:    { [boothId]: { checked, auto, pin, buy, marks: { [imageKey]: [{ x, y, rx, ry, ar }] }, updatedAt } },
    *             buy = what to purchase, one item per line
-   *   prefs:    { day, zoneOrder: [], reversed: [] },
+   *   prefs:    { day, zoneOrder: [], reversed: [],
+   *               person: 'all' | personId,
+   *               split: { [day]: { attend: [personId], who: { [boothId]: personId | 'each' }, lock: { [boothId]: true }, updatedAt } },
+   *               routes: { [friendId]: { zoneOrder, reversed, pins } }, done: { [personId]: { [boothId]: true } } },
+   *   team:     { me: { id, name }, members: [{ id, name, picks: { [boothId]: { buy, marks } }, route }], booths: { [id]: booth } },
+   *             friends' picks and the booths only they have; meSuffix is put behind the user's own name
    *   eventCode, resolveSrc(key) → string|Promise<string>, savePlan(id, plan), savePrefs(prefs),
    *   getVisited(id), setVisited(id, bool), getMemo(id), notices: [Node|string], galleryNotice() → string, onChange()
    * }
    */
   function mount(root, opts) {
-    let { booths } = opts;
     const plans = opts.plans;
     const prefs = { day: '', zoneOrder: [], reversed: [], ...opts.prefs };
     let view = 'gallery';
-    let filter = booths.some((b) => b.images.length) ? 'info' : 'all';
+    let filter = opts.booths.some((b) => b.images.length) ? 'info' : 'all';
     let query = '';
     let galleryDay = 'all';
     let shown = [];
@@ -53,12 +59,37 @@
 
     root.classList.add('pl-root');
 
+    // ---------- people ----------
+    const me = { me: true, color: PERSON_COLORS[0] };
+    let people = [me];
+    let booths = []; // the user's own, then those only friends have (guest: true)
+    function setBooths(own, team) {
+      me.id = team?.me.id || 'me';
+      me.name = team?.me.name || '나';
+      me.label = team?.me.name ? team.me.name + (opts.meSuffix || '') : '나';
+      people = [me, ...(team?.members || []).map((m, i) => ({ ...m, label: m.name, color: PERSON_COLORS[(i + 1) % PERSON_COLORS.length] }))];
+      const ids = new Set(own.map((b) => b.id));
+      const guests = Object.entries(team?.booths || {})
+        .filter(([id]) => !ids.has(id))
+        .map(([id, b]) => ({ ...b, id, guest: true }));
+      booths = [...own, ...guests].map((b) => {
+        // An info that a friend circled is shown even if the user has not adopted it.
+        const have = new Set(b.images.map((im) => im.key));
+        const extra = new Set(people.flatMap((p) => Object.keys(p.picks?.[b.id]?.marks || {})).filter((key) => !have.has(key)));
+        return extra.size ? { ...b, images: [...b.images, ...[...extra].map((key) => ({ key, title: '', source: '', sourceUrl: '' }))] } : b;
+      });
+    }
+    setBooths(opts.booths, opts.team);
+    const hasTeam = () => people.length > 1;
+    const dot = (p) => h('i', { class: 'pl-dot', style: `background:${p.color}` });
+
     // ---------- plan state ----------
     const planOf = (id) => plans[id] || { checked: false, auto: false, pin: 0, marks: {} };
     const isChecked = (b) => Boolean(plans[b.id]?.checked);
     const marksOf = (b, key) => plans[b.id]?.marks?.[key] || [];
     const markCount = (b) => b.images.reduce((n, im) => n + marksOf(b, im.key).length, 0);
-    const days = () => [...new Set(booths.map((b) => b.day || '미분류'))].sort((a, b) => dayRank(a) - dayRank(b));
+    const days = (list) => [...new Set(list.map(dayOf))].sort((a, b) => dayRank(a) - dayRank(b));
+    const memoOf = (b) => (b.guest ? '' : opts.getMemo?.(b.id)?.trim() || '');
 
     function updatePlan(id, fn) {
       const p = structuredClone(planOf(id));
@@ -99,8 +130,23 @@
       });
     }
     const buyOf = (b) => plans[b.id]?.buy || '';
-    const buyLines = (b) => buyOf(b).split('\n').map((l) => l.trim()).filter(Boolean);
+    const toLines = (text) => (text || '').split('\n').map((l) => l.trim()).filter(Boolean);
+    const buyLines = (b) => toLines(buyOf(b));
     const itemText = (it) => `${it.name}${it.price ? ` ¥${Number(it.price).toLocaleString()}` : ''}`;
+
+    // What each person wants. The user's own answers come from the plan, friends' from their files.
+    const wants = (p, b) => (p.me ? isChecked(b) : Boolean(p.picks[b.id]));
+    const wantedBy = (b) => people.filter((p) => wants(p, b));
+    const friendsOf = (b) => people.filter((p) => !p.me && wants(p, b));
+    const linesOf = (p, b) => (p.me ? buyLines(b) : toLines(p.picks[b.id]?.buy));
+    const marksBy = (p, b, key) => (p.me ? marksOf(b, key) : p.picks[b.id]?.marks[key] || []);
+    const circlesOf = (p, b) => b.images.flatMap((im) => marksBy(p, b, im.key).map((m) => ({ im, m })));
+    /** One line per person: who wants something here, and what. */
+    function wantLine(p, b) {
+      const n = circlesOf(p, b).length;
+      const text = [linesOf(p, b).join(', '), n ? `⭕ ${n}` : ''].filter(Boolean).join(' · ');
+      return h('div', { class: 'pl-want' }, h('b', null, dot(p), p.label), text || '살 물건을 적지 않음');
+    }
 
     // ---------- images ----------
     const srcCache = new Map();
@@ -131,13 +177,15 @@
       return img;
     }
 
-    function ellipses(marks) {
+    function ellipses(marks, color) {
       return marks.flatMap((m) => [
         s('ellipse', { cx: m.x, cy: m.y, rx: m.rx, ry: m.ry, class: 'pl-halo' }),
-        s('ellipse', { cx: m.x, cy: m.y, rx: m.rx, ry: m.ry, class: 'pl-ring' })
+        s('ellipse', { cx: m.x, cy: m.y, rx: m.rx, ry: m.ry, ...(color ? { class: 'pl-ring other', style: `stroke:${color}` } : { class: 'pl-ring' }) })
       ]);
     }
-    const overlay = (marks) => s('svg', { class: 'pl-overlay', viewBox: '0 0 1 1', preserveAspectRatio: 'none' }, ellipses(marks));
+    const friendRings = (b, key) => friendsOf(b).flatMap((p) => ellipses(marksBy(p, b, key), p.color));
+    const rings = (b, key) => [...friendRings(b, key), ...ellipses(marksOf(b, key))];
+    const overlay = (kids) => s('svg', { class: 'pl-overlay', viewBox: '0 0 1 1', preserveAspectRatio: 'none' }, kids);
 
     /** Area around a circle, wide enough to keep the caption/price printed next to the item. */
     function cropBox(mark, height) {
@@ -269,16 +317,21 @@
     }
 
     // ---------- gallery ----------
-    const inDay = (b) => galleryDay === 'all' || (b.day || '미분류') === galleryDay;
+    const inDay = (b) => galleryDay === 'all' || dayOf(b) === galleryDay;
+    // Booths only friends have stay in their own filter until the user picks them too.
+    const listed = (b) => !b.guest || isChecked(b);
     const FILTERS = {
-      info: ['인포 있음', (b) => b.images.length > 0],
-      all: ['전체', () => true],
+      info: ['인포 있음', (b) => listed(b) && b.images.length > 0],
+      all: ['전체', listed],
       checked: ['살 부스', isChecked],
-      todo: ['아직 안 고름', (b) => b.images.length > 0 && !isChecked(b)],
-      none: ['인포 없음', (b) => b.images.length === 0]
+      todo: ['아직 안 고름', (b) => listed(b) && b.images.length > 0 && !isChecked(b)],
+      none: ['인포 없음', (b) => listed(b) && b.images.length === 0],
+      team: ['👥 친구가 고른 부스', (b) => friendsOf(b).length > 0]
     };
 
     function renderGalleryBar() {
+      if (filter === 'team' && !hasTeam()) filter = 'info';
+      const base = booths.filter(FILTERS[filter === 'team' ? 'team' : 'all'][1]);
       const search = h('input', { type: 'search', class: 'pl-search', placeholder: '서클명·작가·위치·품목 검색', 'aria-label': '인포 검색' });
       search.value = query;
       search.addEventListener('input', () => {
@@ -293,7 +346,7 @@
         h(
           'div',
           { class: 'pl-row' },
-          chips([['all', '전체 일차', booths.length], ...days().map((d) => [d, d, booths.filter((b) => (b.day || '미분류') === d).length])], galleryDay, (k) => {
+          chips([['all', '전체 일차', base.length], ...days(base).map((d) => [d, d, base.filter((b) => dayOf(b) === d).length])], galleryDay, (k) => {
             galleryDay = k;
             redraw();
           })
@@ -302,7 +355,7 @@
           'div',
           { class: 'pl-row' },
           chips(
-            Object.entries(FILTERS).map(([k, [label, test]]) => [k, label, booths.filter((b) => inDay(b) && test(b)).length]),
+            Object.entries(FILTERS).filter(([k]) => k !== 'team' || hasTeam()).map(([k, [label, test]]) => [k, label, booths.filter((b) => inDay(b) && test(b)).length]),
             filter,
             (k) => {
               filter = k;
@@ -338,7 +391,7 @@
         });
         img.addEventListener('error', () => frame.classList.add('broken'));
         frame.classList.remove('broken');
-        svgHost.append(img, overlay(marksOf(b, im.key)));
+        svgHost.append(img, overlay(rings(b, im.key)));
         const open = h('button', { type: 'button', class: 'pl-open', 'aria-label': `${b.circleName} 인포 크게 보기`, onclick: () => openFrom(b, idx) }, svgHost);
         const nav =
           b.images.length > 1
@@ -375,10 +428,11 @@
           'div',
           { class: 'pl-tile-head' },
           h('span', { class: 'pl-space' }, b.colorHex ? h('i', { class: 'pl-dot', style: `background:${b.colorHex}` }) : null, spaceText(b)),
-          h('span', { class: 'pl-day' }, b.day || '미분류'),
+          h('span', { class: 'pl-day' }, dayOf(b)),
           h('strong', { class: 'pl-name' }, b.circleName),
           b.circleUrl ? h('a', { class: 'pl-link', href: b.circleUrl, target: '_blank', rel: 'noopener' }, 'circle.ms ↗') : null
         ),
+        friendsOf(b).length ? h('div', { class: 'pl-wants' }, friendsOf(b).map((p) => wantLine(p, b))) : '',
         foot,
         buy
       );
@@ -389,7 +443,7 @@
         check.querySelector('input').checked = isChecked(b);
         marksLabel.textContent = n ? `⭕ ${n}` : '';
         buy.refresh();
-        if (svgHost) svgHost.querySelector('.pl-overlay').replaceChildren(...ellipses(marksOf(b, b.images[idx].key)));
+        if (svgHost) svgHost.querySelector('.pl-overlay').replaceChildren(...rings(b, b.images[idx].key));
       }
       refresh();
       return { el, refresh };
@@ -401,9 +455,9 @@
         .filter((b) => inDay(b) && FILTERS[filter][1](b))
         .filter((b) => {
           if (!q) return true;
-          return [b.circleName, b.authorName, b.space, buyOf(b), opts.getMemo?.(b.id), ...(b.items || []).map((i) => i.name)].join(' ').toLowerCase().includes(q);
+          return [b.circleName, b.authorName, b.space, buyOf(b), memoOf(b), ...friendsOf(b).flatMap((p) => [p.label, ...linesOf(p, b)]), ...(b.items || []).map((i) => i.name)].join(' ').toLowerCase().includes(q);
         })
-        .sort((a, b) => dayRank(a.day || '미분류') - dayRank(b.day || '미분류') || V.compareSpaces(a, b));
+        .sort((a, b) => dayRank(dayOf(a)) - dayRank(dayOf(b)) || V.compareSpaces(a, b));
       observer.disconnect();
       tiles.clear();
       for (const b of shown) tiles.set(b.id, buildTile(b));
@@ -513,10 +567,10 @@
       function drawMarks(preview) {
         canvas.querySelector('.pl-del')?.remove();
         const list2 = marks();
-        svg.replaceChildren(...ellipses(list2), ...(preview ? ellipses([preview]) : []));
+        svg.replaceChildren(...friendRings(cur().booth, cur().im.key), ...ellipses(list2), ...(preview ? ellipses([preview]) : []));
         if (selected >= 0 && list2[selected] && !preview) {
           const m = list2[selected];
-          svg.querySelectorAll('.pl-ring')[selected]?.classList.add('sel');
+          svg.querySelectorAll('.pl-ring:not(.other)')[selected]?.classList.add('sel');
           canvas.append(
             h(
               'button',
@@ -592,12 +646,12 @@
         title.replaceChildren(
           h('span', { class: 'pl-space' }, spaceText(booth)),
           h('strong', null, booth.circleName),
-          h('span', { class: 'pl-vpos' }, `${booth.day || '미분류'} · ${pos + 1}/${list.length}`),
+          h('span', { class: 'pl-vpos' }, `${dayOf(booth)} · ${pos + 1}/${list.length}`),
           im.sourceUrl ? h('a', { href: im.sourceUrl, target: '_blank', rel: 'noopener' }, '출처 ↗') : ''
         );
         prevBtn.disabled = pos === 0;
         nextBtn.disabled = pos === list.length - 1;
-        buyRow.replaceChildren(buyField(booth, { onEdit: drawStrip }));
+        buyRow.replaceChildren(...friendsOf(booth).map((p) => wantLine(p, booth)), buyField(booth, { onEdit: drawStrip }));
         canvas.style.visibility = 'hidden';
         status.hidden = false;
         status.textContent = '불러오는 중…';
@@ -787,9 +841,9 @@
     }
 
     // ---------- route ----------
-    function mapSvg(group, forPaper = false) {
-      const { zone, stops } = group;
-      const k = forPaper ? 1.45 : 1; // paper shows the hall much smaller than the screen
+    /** Map of one hall. tracks: [{ stops, color }], one per person; without a color the usual red pins are used. */
+    function mapSvg(zone, label, tracks, { paper = false, isDone = () => false } = {}) {
+      const k = paper ? 1.45 : 1; // paper shows the hall much smaller than the screen
       const [vx, vy, vw, vh] = zone.view;
       const g = [];
       const letters = zone.wallNames.map(([ch, x, y]) => s('text', { x, y, class: 'pl-m-block' }, ch));
@@ -803,122 +857,145 @@
         letters.push(s('text', { x, y: next ? (cur[1] + next[0]) / 2 : cur[1] + 10, class: 'pl-m-block' }, ch));
       }
       for (const [, , x1, y1, x2, y2] of Object.values(zone.walls).flat()) g.push(s('line', { x1, y1, x2, y2, class: 'pl-m-wall' }));
-      const pts = [];
-      stops.forEach((stop, i) => {
-        if (i > 0) {
-          const { via } = V.leg(zone, stops[i - 1].loc, stop.loc);
-          if (via !== null) pts.push([stops[i - 1].loc.sx, via], [stop.loc.sx, via]);
-        }
-        pts.push([stop.loc.sx, stop.loc.sy]);
-      });
-      if (pts.length > 1) g.push(s('polyline', { points: pts.map((p) => p.join(',')).join(' '), class: 'pl-m-path' }));
+      for (const { stops, color } of tracks) {
+        const pts = [];
+        stops.forEach((stop, i) => {
+          if (i > 0) {
+            const { via } = V.leg(zone, stops[i - 1].loc, stop.loc);
+            if (via !== null) pts.push([stops[i - 1].loc.sx, via], [stop.loc.sx, via]);
+          }
+          pts.push([stop.loc.sx, stop.loc.sy]);
+        });
+        if (pts.length > 1) g.push(s('polyline', { points: pts.map((p) => p.join(',')).join(' '), class: 'pl-m-path', ...(color ? { style: `stroke:${color}` } : {}) }));
+      }
       g.push(...letters); // above the path, so block names stay readable
 
-      // Neighbouring stops on the same table row would overlap, so they share one label (e.g. "3-4").
-      const nextUp = stops.find((st) => !opts.getVisited(st.booth.id));
-      const groups = [];
-      stops.forEach((stop) => {
-        const last = groups[groups.length - 1];
-        if (last && Math.hypot(last.x - stop.loc.sx, last.y - stop.loc.sy) < 17 * k) last.stops.push(stop);
-        else groups.push({ x: stop.loc.sx, y: stop.loc.sy, stops: [stop] });
-      });
-      for (const c of groups) {
-        const nos = c.stops.map((st) => st.no);
-        const label = nos.length > 1 ? `${nos[0]}-${nos[nos.length - 1]}` : String(nos[0]);
-        const w = Math.max(19, label.length * 7 + 9);
-        const state = forPaper ? '' : c.stops.includes(nextUp) ? 'next' : c.stops.every((st) => opts.getVisited(st.booth.id)) ? 'done' : '';
-        const pin = s(
-          'g',
-          { class: `pl-m-stop ${state}`, transform: `translate(${c.x} ${c.y}) scale(${k})` },
-          s('title', null, c.stops.map((st) => `${st.no}. ${spaceText(st.booth)} ${st.booth.circleName}`).join('\n')),
-          s('rect', { x: -w / 2, y: -9.5, width: w, height: 19, rx: 9.5 }),
-          s('text', { y: 0.5 }, label)
-        );
-        pin.addEventListener('click', () => {
-          const row = body.querySelector(`[data-stop="${CSS.escape(c.stops[0].booth.id)}"]`);
-          row?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-          row?.classList.add('flash');
-          setTimeout(() => row?.classList.remove('flash'), 1200);
+      const taken = [];
+      for (const { stops, color, name } of tracks) {
+        // Neighbouring stops on the same table row would overlap, so they share one label (e.g. "3-4").
+        const nextUp = color || paper ? null : stops.find((st) => !isDone(st.booth));
+        const groups = [];
+        stops.forEach((stop) => {
+          const last = groups[groups.length - 1];
+          if (last && Math.hypot(last.x - stop.loc.sx, last.y - stop.loc.sy) < 17 * k) last.stops.push(stop);
+          else groups.push({ x: stop.loc.sx, y: stop.loc.sy, stops: [stop] });
         });
-        g.push(pin);
+        for (const c of groups) {
+          const nos = c.stops.map((st) => st.no);
+          const text = nos.length > 1 ? `${nos[0]}-${nos[nos.length - 1]}` : String(nos[0]);
+          const w = Math.max(19, text.length * 7 + 9);
+          // Someone else's pin may be in the same place: step aside instead of covering it.
+          const free = (dx, dy) => taken.every((t) => Math.abs(t.x - c.x - dx) >= (t.w + w) / 2 || Math.abs(t.y - c.y - dy) >= 20);
+          const [dx, dy] = [[0, 0], [0, 21], [0, -21], [w, 0], [-w, 0], [w, 21], [-w, -21]].find((d) => free(...d)) || [0, 0];
+          taken.push({ x: c.x + dx, y: c.y + dy, w });
+          const state = c.stops.includes(nextUp) ? 'next' : c.stops.every((st) => isDone(st.booth)) ? 'done' : '';
+          const pin = s(
+            'g',
+            { class: `pl-m-stop ${state}`, transform: `translate(${c.x + dx} ${c.y + dy}) scale(${k})` },
+            s('title', null, c.stops.map((st) => `${name ? `${name} ` : ''}${st.no}. ${spaceText(st.booth)} ${st.booth.circleName}`).join('\n')),
+            s('rect', { x: -w / 2, y: -9.5, width: w, height: 19, rx: 9.5, ...(color ? { style: `fill:${color}` } : {}) }),
+            s('text', { y: 0.5 }, text)
+          );
+          pin.addEventListener('click', () => {
+            const row = body.querySelector(`[data-stop="${CSS.escape(c.stops[0].booth.id)}"]`);
+            row?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            row?.classList.add('flash');
+            setTimeout(() => row?.classList.remove('flash'), 1200);
+          });
+          g.push(pin);
+        }
       }
-      const svg = s('svg', { viewBox: `${vx} ${vy} ${vw} ${vh}`, class: `pl-map${forPaper ? ' paper' : ''}`, role: 'img', 'aria-label': `${group.label} 동선 지도` }, g);
-      if (forPaper) return svg;
+      const svg = s('svg', { viewBox: `${vx} ${vy} ${vw} ${vh}`, class: `pl-map${paper ? ' paper' : ''}`, role: 'img', 'aria-label': `${label} 동선 지도` }, g);
+      if (paper) return svg;
       svg.style.setProperty('--w', `${Math.round(vw * 1.15)}px`);
       return h('div', { class: 'pl-map-scroll' }, svg);
     }
 
-    function stopRow(stop, group) {
-      const b = stop.booth;
-      const done = opts.getVisited(b.id);
-      const openAt = (im) => {
-        const list = b.images.map((x) => ({ booth: b, im: x }));
-        openViewer(list, im ? b.images.indexOf(im) : 0);
+    // --- who goes where ---
+    const savePrefs = () => opts.savePrefs({ ...prefs });
+    const ROLES = { wall: '벽', island: '섬' };
+    const splitOf = (day) => ({ who: {}, lock: {}, role: {}, slow: {}, ...prefs.split?.[day] });
+    // Long queue expected: wall booths, unless the user says otherwise for this booth.
+    const isSlow = (b) => splitOf(dayOf(b)).slow[b.id] ?? V.isWall(opts.eventCode, b);
+    const wanting = (b) => wantedBy(b).map((p) => p.id);
+    function rolesOf(plan) {
+      return {
+        ...V.suggestRoles(plan.booths.map((b) => ({ slow: isSlow(b), wants: wanting(b) })), plan.going.map((p) => p.id)),
+        ...splitOf(plan.day).role
       };
-      const crops = b.images.flatMap((im) => marksOf(b, im.key).map((m) => crop(b, im, m, 92, () => openAt(im))));
-      const memo = opts.getMemo?.(b.id);
-      const doneInput = h('input', { type: 'checkbox', checked: done });
-      doneInput.addEventListener('change', () => {
-        opts.setVisited(b.id, doneInput.checked);
-        renderRoute();
-      });
-      return h(
-        'li',
-        { class: `pl-stop${done ? ' done' : ''}${stop.isNext ? ' next' : ''}`, 'data-stop': b.id },
-        h('span', { class: 'pl-no' }, String(stop.no)),
-        h(
-          'div',
-          { class: 'pl-stop-main' },
-          h('div', { class: 'pl-stop-head' }, h('span', { class: 'pl-space' }, spaceText(b)), h('strong', null, b.circleName), b.authorName ? h('small', null, b.authorName) : null),
-          crops.length ? h('div', { class: 'pl-crops' }, crops) : null,
-          buyField(b, { keepChecked: true }),
-          memo ? h('div', { class: 'pl-memo' }, memo) : null,
-          h(
-            'div',
-            { class: 'pl-stop-actions' },
-            b.images.length ? h('button', { type: 'button', class: 'pl-btn small', onclick: () => openAt() }, '인포 보기') : null,
-            h(
-              'button',
-              {
-                type: 'button',
-                class: `pl-btn small${stop.pin ? ' on' : ''}`,
-                'aria-pressed': String(Boolean(stop.pin)),
-                title: `${group.label} 안에서 먼저 들릅니다. 여러 곳이면 누른 순서대로 갑니다.`,
-                onclick: () => {
-                  updatePlan(b.id, (p) => {
-                    p.pin = p.pin ? 0 : Date.now();
-                  });
-                  renderRoute();
-                }
-              },
-              stop.pin ? '📌 먼저 가기' : '먼저 가기'
-            ),
-            h(
-              'button',
-              {
-                type: 'button',
-                class: 'pl-btn small',
-                title: '동선에서 빼기 (동그라미는 남습니다)',
-                onclick: () => {
-                  setChecked(b.id, false);
-                  renderRoute();
-                }
-              },
-              '빼기'
-            )
-          )
-        ),
-        h('label', { class: 'pl-done' }, doneInput, h('span', null, '완료'))
+    }
+    function saveSplit(day, change) {
+      prefs.split = { ...prefs.split, [day]: { ...splitOf(day), ...change, updatedAt: Date.now() } };
+      savePrefs();
+    }
+    /**
+     * One day: the booths anybody wants, the people going, and who walks to each booth: the person it
+     * was given to, or else everyone who picked it.
+     */
+    function dayPlan(day) {
+      const today = booths.filter((b) => dayOf(b) === day && wantedBy(b).length);
+      const { attend, who } = splitOf(day);
+      let going = people.filter((p) => (attend ? attend.includes(p.id) : today.some((b) => wants(p, b))));
+      if (!going.length) going = [me];
+      const goers = new Map(
+        today.map((b) => {
+          const given = going.filter((p) => p.id === who[b.id]);
+          return [b.id, given.length ? given : going.filter((p) => wants(p, b))];
+        })
       );
+      return { day, booths: today, going, goers };
+    }
+    /** Whose things p buys at a booth: everybody's, unless the others who want it come themselves. */
+    function buysFor(plan, p, b) {
+      const there = plan.goers.get(b.id);
+      return wantedBy(b).filter((q) => q === p || there.length === 1 || (there[0] === p && !plan.going.includes(q)));
+    }
+    /** Give every booth of the day to one person by role. Booths the user placed by hand stay where they are. */
+    function divide(day) {
+      const plan = dayPlan(day);
+      const { booths: today, going } = plan;
+      const { who, lock } = splitOf(day);
+      const roles = rolesOf(plan);
+      const ids = going.map((p) => p.id);
+      const kept = {};
+      const list = today.map((b) => {
+        let fixed = [];
+        if (lock[b.id]) fixed = who[b.id] === 'each' ? wanting(b).filter((id) => ids.includes(id)) : ids.filter((id) => id === who[b.id]);
+        if (fixed.length) kept[b.id] = who[b.id];
+        return { id: b.id, space: b.space, hall: b.hall, slow: isSlow(b), wants: wanting(b), fixed };
+      });
+      saveSplit(day, {
+        who: { ...V.splitBooths(list, ids.map((id) => ({ id, role: roles[id] })), { eventCode: opts.eventCode }), ...kept },
+        lock: Object.fromEntries(Object.keys(kept).map((id) => [id, true]))
+      });
     }
 
-    /** Checked booths of one day in walking order, numbered 1..n across all halls. */
-    function routeOf(day) {
-      const today = booths.filter((b) => isChecked(b) && (b.day || '미분류') === day);
-      const byId = new Map(today.map((b) => [b.id, b]));
+    // The user's own route settings live in the plan and prefs; changes to a friend's route are kept here only.
+    const routePrefs = (p) => (p.me ? prefs : { zoneOrder: [], reversed: [], pins: {}, ...p.route, ...prefs.routes?.[p.id] });
+    const pinOf = (p, b) => (p.me ? plans[b.id]?.pin : routePrefs(p).pins[b.id]) || 0;
+    function editRoute(p, change) {
+      if (p.me) Object.assign(prefs, change);
+      else prefs.routes = { ...prefs.routes, [p.id]: { ...prefs.routes?.[p.id], ...change } };
+      savePrefs();
+    }
+    const isDone = (p, b) => (p.me && !b.guest ? opts.getVisited(b.id) : Boolean(prefs.done?.[p.id]?.[b.id]));
+    function setDone(p, b, on) {
+      if (p.me && !b.guest) {
+        opts.setVisited(b.id, on);
+        return;
+      }
+      prefs.done = { ...prefs.done, [p.id]: { ...prefs.done?.[p.id], [b.id]: on } };
+      savePrefs();
+    }
+
+    /** One person's booths of the day in walking order, numbered 1..n across all halls. */
+    function routeOf(plan, p) {
+      const mine = plan.booths.filter((b) => plan.goers.get(b.id).includes(p));
+      const byId = new Map(mine.map((b) => [b.id, b]));
+      const { zoneOrder, reversed } = routePrefs(p);
       const groups = V.planRoute(
-        today.map((b) => ({ ...b, pin: plans[b.id].pin || 0 })),
-        { eventCode: opts.eventCode, zoneOrder: prefs.zoneOrder, reversed: prefs.reversed }
+        mine.map((b) => ({ ...b, pin: pinOf(p, b) })),
+        { eventCode: opts.eventCode, zoneOrder, reversed }
       );
       groups
         .flatMap((g) => g.stops)
@@ -928,15 +1005,336 @@
         });
       return groups;
     }
-    const routeDays = () => days().filter((d) => booths.some((b) => isChecked(b) && (b.day || '미분류') === d));
+    const routeDays = () => days(booths.filter((b) => wantedBy(b).length));
+
+    function openInfos(b, im) {
+      openViewer(
+        b.images.map((x) => ({ booth: b, im: x })),
+        im ? b.images.indexOf(im) : 0
+      );
+    }
+    const infoButton = (b) => (b.images.length ? h('button', { type: 'button', class: 'pl-btn small', onclick: () => openInfos(b) }, '인포 보기') : null);
+    /** Hand a booth over to someone. */
+    function goerSelect(plan, b) {
+      const { who, lock } = splitOf(plan.day);
+      const select = h(
+        'select',
+        { class: 'pl-give', 'aria-label': `${b.circleName}에 갈 사람` },
+        plan.going.map((p) => h('option', { value: p.id }, p.label)),
+        h('option', { value: 'each' }, '각자 (고른 사람 모두)')
+      );
+      select.value = plan.going.some((p) => p.id === who[b.id]) ? who[b.id] : 'each';
+      select.addEventListener('change', () => {
+        saveSplit(plan.day, { who: { ...who, [b.id]: select.value }, lock: { ...lock, [b.id]: true } });
+        renderRoute();
+      });
+      return h('label', { class: 'pl-give-label' }, '갈 사람', select);
+    }
+
+    /** Queue length decides who gets the booth, so a crowded island booth can be moved to the wall team. */
+    function slowButton(plan, b) {
+      const slow = isSlow(b);
+      return h(
+        'button',
+        {
+          type: 'button',
+          class: `pl-btn small pl-slow${slow ? ' on' : ''}`,
+          'aria-pressed': String(slow),
+          title: '켜면 벽 담당에게, 끄면 섬 담당에게 나눕니다.',
+          onclick: () => {
+            const { slow: marks, who } = splitOf(plan.day);
+            saveSplit(plan.day, { slow: { ...marks, [b.id]: !slow } });
+            if (plan.booths.some((x) => who[x.id])) divide(plan.day);
+            renderRoute();
+          }
+        },
+        '⏳ 오래 걸림'
+      );
+    }
+
+    function stopRow(stop, group, plan, who) {
+      const b = stop.booth;
+      const done = isDone(who, b);
+      const pinned = Boolean(stop.pin);
+      const memo = who.me ? memoOf(b) : '';
+      const doneInput = h('input', { type: 'checkbox', checked: done });
+      doneInput.addEventListener('change', () => {
+        setDone(who, b, doneInput.checked);
+        renderRoute();
+      });
+      const things = (p) => {
+        const crops = circlesOf(p, b).map(({ im, m }) => crop(b, im, m, 92, () => openInfos(b, im)));
+        const lines = linesOf(p, b);
+        return [
+          crops.length ? h('div', { class: 'pl-crops' }, crops) : null,
+          p.me ? buyField(b, { keepChecked: true }) : lines.length ? h('ul', { class: 'pl-lines' }, lines.map((l) => h('li', null, l))) : null,
+          !p.me && !crops.length && !lines.length ? h('div', { class: 'pl-hint' }, '살 물건을 적지 않았습니다. 무엇을 살지 물어봐 주세요.') : null
+        ];
+      };
+      return h(
+        'li',
+        { class: `pl-stop${done ? ' done' : ''}${stop.isNext ? ' next' : ''}`, 'data-stop': b.id },
+        h('span', { class: 'pl-no' }, String(stop.no)),
+        h(
+          'div',
+          { class: 'pl-stop-main' },
+          h('div', { class: 'pl-stop-head' }, h('span', { class: 'pl-space' }, spaceText(b)), h('strong', null, b.circleName), b.authorName ? h('small', null, b.authorName) : null, hasTeam() && isSlow(b) ? h('small', null, '⏳ 오래 걸림') : null),
+          hasTeam()
+            ? buysFor(plan, who, b).map((p) => h('div', { class: 'pl-for' }, h('b', { class: 'pl-for-name' }, dot(p), p.label), things(p)))
+            : things(me),
+          memo ? h('div', { class: 'pl-memo' }, memo) : null,
+          h(
+            'div',
+            { class: 'pl-stop-actions' },
+            infoButton(b),
+            h(
+              'button',
+              {
+                type: 'button',
+                class: `pl-btn small${pinned ? ' on' : ''}`,
+                'aria-pressed': String(pinned),
+                title: `${group.label} 안에서 먼저 들릅니다. 여러 곳이면 누른 순서대로 갑니다.`,
+                onclick: () => {
+                  const pin = pinned ? 0 : Date.now();
+                  if (who.me) updatePlan(b.id, (p) => { p.pin = pin; });
+                  else editRoute(who, { pins: { ...routePrefs(who).pins, [b.id]: pin } });
+                  renderRoute();
+                }
+              },
+              pinned ? '📌 먼저 가기' : '먼저 가기'
+            ),
+            who.me && isChecked(b)
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    class: 'pl-btn small',
+                    title: '내가 살 부스에서 빼기 (동그라미는 남습니다)',
+                    onclick: () => {
+                      setChecked(b.id, false);
+                      renderRoute();
+                    }
+                  },
+                  '빼기'
+                )
+              : null,
+            who.me && !isChecked(b)
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    class: 'pl-btn small',
+                    onclick: () => {
+                      setChecked(b.id, true);
+                      renderRoute();
+                    }
+                  },
+                  '나도 살 것 있음'
+                )
+              : null,
+            hasTeam() ? goerSelect(plan, b) : null
+          )
+        ),
+        h('label', { class: 'pl-done' }, doneInput, h('span', null, '완료'))
+      );
+    }
+
+    function zoneSection(g, tools, map, stops) {
+      return h(
+        'section',
+        { class: 'pl-zone', 'data-zone': g.id },
+        h('div', { class: 'pl-zone-head' }, h('h2', null, g.label, h('small', null, `${g.stops.length}곳`)), h('div', { class: 'pl-group' }, tools)),
+        g.id === 'unknown' ? h('p', { class: 'pl-hint' }, '부스 위치가 비어 있거나 배치도에 없는 번호입니다. 대시보드의 [편집]에서 위치를 확인해 주세요.') : null,
+        map,
+        h('ol', { class: 'pl-stops' }, stops)
+      );
+    }
+
+    /** One person's walk: maps and stops in order. */
+    function personSections(plan, who, groups) {
+      const { zoneOrder, reversed } = routePrefs(who);
+      const zoneIds = groups.filter((g) => g.id !== 'unknown').map((g) => g.id);
+      const moveZone = (id, d) => {
+        const order = [...zoneIds];
+        const i = order.indexOf(id);
+        [order[i], order[i + d]] = [order[i + d], order[i]];
+        editRoute(who, { zoneOrder: [...order, ...zoneOrder.filter((z) => !order.includes(z))] });
+        renderRoute();
+      };
+      return groups.map((g) => {
+        const zi = zoneIds.indexOf(g.id);
+        const back = reversed.includes(g.id);
+        return zoneSection(
+          g,
+          [
+            zi > 0 ? h('button', { type: 'button', class: 'pl-btn small', onclick: () => moveZone(g.id, -1) }, '↑ 먼저') : null,
+            zi >= 0 && zi < zoneIds.length - 1 ? h('button', { type: 'button', class: 'pl-btn small', onclick: () => moveZone(g.id, 1) }, '↓ 나중에') : null,
+            g.reversible
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    class: `pl-btn small${back ? ' on' : ''}`,
+                    'aria-pressed': String(back),
+                    onclick: () => {
+                      editRoute(who, { reversed: back ? reversed.filter((z) => z !== g.id) : [...reversed, g.id] });
+                      renderRoute();
+                    }
+                  },
+                  '⇄ 반대로 돌기'
+                )
+              : null
+          ],
+          g.zone ? mapSvg(g.zone, g.label, [{ stops: g.stops }], { isDone: (b) => isDone(who, b) }) : null,
+          g.stops.map((st) => stopRow(st, g, plan, who))
+        );
+      });
+    }
+
+    /** Everybody's walk on one map, and a list for deciding who goes to which booth. */
+    function everyoneSections(plan) {
+      const routes = new Map(plan.going.map((p) => [p, routeOf(plan, p)]));
+      const numbers = new Map([...routes].map(([p, groups]) => [p, new Map(groups.flatMap((g) => g.stops.map((st) => [st.booth.id, st.no])))]));
+      // Listed person by person, each in walking order; booths nobody goes to come first.
+      const rank = (b) => {
+        const first = plan.goers.get(b.id)[0];
+        return first ? 1 + plan.going.indexOf(first) * 10000 + numbers.get(first).get(b.id) : 0;
+      };
+      const byId = new Map(plan.booths.map((b) => [b.id, b]));
+      const row = (b) =>
+        h(
+          'li',
+          { class: 'pl-stop', 'data-stop': b.id },
+          h(
+            'div',
+            { class: 'pl-nos' },
+            plan.goers.get(b.id).map((p) => h('span', { class: 'pl-no', style: `background:${p.color}`, title: `${p.label} ${numbers.get(p).get(b.id)}번째` }, String(numbers.get(p).get(b.id)))),
+            plan.goers.get(b.id).length ? null : h('span', { class: 'pl-no none', title: '갈 사람이 없습니다' }, '?')
+          ),
+          h(
+            'div',
+            { class: 'pl-stop-main' },
+            h('div', { class: 'pl-stop-head' }, h('span', { class: 'pl-space' }, spaceText(b)), h('strong', null, b.circleName)),
+            h('div', { class: 'pl-wants' }, wantedBy(b).map((p) => wantLine(p, b))),
+            h('div', { class: 'pl-stop-actions' }, infoButton(b), slowButton(plan, b), goerSelect(plan, b))
+          )
+        );
+      return V.planRoute(plan.booths, { eventCode: opts.eventCode, zoneOrder: prefs.zoneOrder }).map((g) => {
+        const tracks = plan.going.map((p) => ({ name: p.label, color: p.color, stops: routes.get(p).find((x) => x.id === g.id)?.stops || [] }));
+        const list = g.stops.map((st) => byId.get(st.booth.id)).sort((a, b) => rank(a) - rank(b));
+        return zoneSection(g, null, g.zone ? mapSvg(g.zone, g.label, tracks) : null, list.map(row));
+      });
+    }
+
+    /** Who is there that day, who takes walls or islands, and the buttons that divide the booths. */
+    function splitPanel(plan) {
+      const { day, going } = plan;
+      const { who, lock } = splitOf(day);
+      const divided = plan.booths.some((b) => who[b.id]);
+      const roles = rolesOf(plan);
+      const slow = plan.booths.filter(isSlow).length;
+      const missing = Object.keys(ROLES).filter((r) => (r === 'wall' ? slow : plan.booths.length - slow) && !going.some((p) => roles[p.id] === r));
+      const again = () => {
+        if (divided) divide(day);
+        renderRoute();
+      };
+      const shared = plan.booths.filter((b) => plan.goers.get(b.id).length > 1).length;
+      const nobody = plan.booths.filter((b) => !plan.goers.get(b.id).length).length;
+      const late = divided ? plan.booths.filter((b) => !who[b.id]).length : 0;
+      const byHand = plan.booths.filter((b) => lock[b.id]).length;
+      const onTheWay = missing.length ? 0 : plan.booths.filter((b) => !isSlow(b) && !lock[b.id] && roles[who[b.id]] === 'wall').length;
+      const text = divided
+        ? [
+            `${going.map((p) => `${p.label} ${plan.booths.filter((b) => plan.goers.get(b.id).includes(p)).length}곳`).join(' · ')}.`,
+            onTheWay ? `섬부스 ${onTheWay}곳은 벽 담당이 들르기 쉬워 함께 맡겼습니다.` : '',
+            shared ? `${shared}곳은 고른 사람이 각자 갑니다.` : '',
+            late ? `나눈 뒤에 고른 ${late}곳은 아직 나누지 않았습니다.` : '',
+            byHand ? `직접 정한 ${byHand}곳은 다시 나눠도 바뀌지 않습니다.` : ''
+          ]
+        : [`오래 걸리는 부스 ${slow}곳, 나머지 ${plan.booths.length - slow}곳.`, shared ? `지금은 고른 사람이 각자 갑니다. ${shared}곳이 겹칩니다.` : '지금은 고른 사람이 각자 갑니다. 겹치는 부스는 없습니다.'];
+      if (going.length > 1) for (const r of missing) text.push(`${ROLES[r]} 담당이 없어 ${r === 'wall' ? '오래 걸리는 부스' : '섬부스'}는 모두가 나눠 갑니다.`);
+      if (nobody) text.push(`${nobody}곳은 고른 사람이 오지 않아 갈 사람이 없습니다. 동선을 나누면 가는 사람에게 배정됩니다.`);
+      return h(
+        'div',
+        { class: 'pl-split' },
+        h(
+          'fieldset',
+          { class: 'pl-row' },
+          h('legend', null, `${day}에 가는 사람과 담당`, h('small', null, '벽: 줄이 긴 부스 · 섬: 안쪽 부스')),
+          people.map((p) => {
+            const on = going.includes(p);
+            const input = h('input', { type: 'checkbox', checked: on, disabled: on && going.length === 1 });
+            input.addEventListener('change', () => {
+              saveSplit(day, { attend: people.filter((q) => (q === p ? input.checked : going.includes(q))).map((q) => q.id) });
+              again();
+            });
+            return h(
+              'div',
+              { class: 'pl-goer' },
+              h('label', { class: 'pl-check' }, input, h('span', null, dot(p), p.label)),
+              on && going.length > 1
+                ? h(
+                    'div',
+                    { class: 'pl-seg', role: 'group', 'aria-label': `${p.label} 담당` },
+                    Object.entries(ROLES).map(([r, label]) =>
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          class: roles[p.id] === r ? 'on' : '',
+                          'aria-pressed': String(roles[p.id] === r),
+                          onclick: () => {
+                            saveSplit(day, { role: { ...roles, [p.id]: r } });
+                            again();
+                          }
+                        },
+                        label
+                      )
+                    )
+                  )
+                : null
+            );
+          })
+        ),
+        h(
+          'div',
+          { class: 'pl-row' },
+          h(
+            'button',
+            {
+              type: 'button',
+              class: `pl-btn${divided && !late && !nobody ? '' : ' on'}`,
+              disabled: going.length < 2 && !nobody,
+              onclick: () => {
+                divide(day);
+                renderRoute();
+              }
+            },
+            divided ? '✂️ 다시 나누기' : '✂️ 동선 나누기'
+          ),
+          divided
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  class: 'pl-btn',
+                  onclick: () => {
+                    saveSplit(day, { who: {}, lock: {} });
+                    renderRoute();
+                  }
+                },
+                '나누기 취소'
+              )
+            : null,
+          h('span', { class: 'pl-split-text', 'aria-live': 'polite' }, text.filter(Boolean).join(' '))
+        )
+      );
+    }
 
     function renderRoute() {
-      const picked = booths.filter(isChecked);
       const dayList = routeDays();
       if (!dayList.includes(prefs.day)) prefs.day = dayList[0] || '';
-      const savePrefs = () => opts.savePrefs({ ...prefs });
-
-      if (!picked.length) {
+      if (!dayList.length) {
         bar.replaceChildren();
         renderNotices();
         body.replaceChildren(
@@ -950,28 +1348,46 @@
         return;
       }
 
-      const groups = routeOf(prefs.day);
+      const plan = dayPlan(prefs.day);
+      const who = hasTeam() ? people.find((p) => p.id === prefs.person) || null : me; // null = everyone
+      const countFor = (pl, p) => pl.booths.filter((b) => !p || pl.goers.get(b.id).includes(p)).length;
+      const groups = who ? routeOf(plan, who) : [];
       const all = groups.flatMap((g) => g.stops);
-      const nextUp = all.find((st) => !opts.getVisited(st.booth.id));
+      const nextUp = who && all.find((st) => !isDone(who, st.booth));
       if (nextUp) nextUp.isNext = true;
-      const doneCount = all.filter((st) => opts.getVisited(st.booth.id)).length;
+      const doneCount = all.filter((st) => isDone(who, st.booth)).length;
+      const summaryText = !who
+        ? `모두 합쳐 ${plan.booths.length}곳`
+        : !all.length
+          ? '들를 부스 없음'
+          : nextUp
+            ? `완료 ${doneCount}/${all.length} · 다음 ${spaceText(nextUp.booth)} ${nextUp.booth.circleName}`
+            : `${all.length}곳을 모두 돌았습니다`;
 
       bar.replaceChildren(
         h(
           'div',
           { class: 'pl-row' },
-          chips(dayList.map((d) => [d, d, picked.filter((b) => (b.day || '미분류') === d).length]), prefs.day, (d) => {
+          chips(dayList.map((d) => [d, d, countFor(dayPlan(d), who)]), prefs.day, (d) => {
             prefs.day = d;
             savePrefs();
             renderRoute();
           }),
-          h(
-            'div',
-            { class: 'pl-summary', 'aria-live': 'polite' },
-            nextUp ? `완료 ${doneCount}/${all.length} · 다음 ${spaceText(nextUp.booth)} ${nextUp.booth.circleName}` : `${all.length}곳을 모두 돌았습니다`
-          ),
+          h('div', { class: 'pl-summary', 'aria-live': 'polite' }, summaryText),
           h('button', { type: 'button', class: 'pl-btn', onclick: openDocument }, '📄 PDF 만들기')
-        )
+        ),
+        hasTeam()
+          ? h(
+              'div',
+              { class: 'pl-row pl-people' },
+              chips([['all', '👥 모두 보기'], ...people.map((p) => [p.id, [dot(p), p.label], countFor(plan, p)])], who ? who.id : 'all', (k) => {
+                prefs.person = k;
+                savePrefs();
+                renderRoute();
+              })
+            )
+          : '',
+        who ? '' : splitPanel(plan)
       );
 
       const layout = V.getLayout(opts.eventCode);
@@ -979,53 +1395,9 @@
         layout ? [] : [opts.layoutNotice?.() || `행사 코드 ${opts.eventCode || '(없음)'}의 배치도 데이터가 없어 블록·번호 순서로만 정렬했습니다.`]
       );
 
-      const zoneIds = groups.filter((g) => g.id !== 'unknown').map((g) => g.id);
-      const moveZone = (id, d) => {
-        const order = [...zoneIds];
-        const i = order.indexOf(id);
-        [order[i], order[i + d]] = [order[i + d], order[i]];
-        prefs.zoneOrder = [...order, ...prefs.zoneOrder.filter((z) => !order.includes(z))];
-        savePrefs();
-        renderRoute();
-      };
       const scrolls = new Map([...body.querySelectorAll('.pl-zone')].map((z) => [z.dataset.zone, z.querySelector('.pl-map-scroll')?.scrollLeft]));
-      const sections = groups.map((g) => {
-        const zi = zoneIds.indexOf(g.id);
-        return h(
-          'section',
-          { class: 'pl-zone', 'data-zone': g.id },
-          h(
-            'div',
-            { class: 'pl-zone-head' },
-            h('h2', null, g.label, h('small', null, `${g.stops.length}곳`)),
-            h(
-              'div',
-              { class: 'pl-group' },
-              zi > 0 ? h('button', { type: 'button', class: 'pl-btn small', onclick: () => moveZone(g.id, -1) }, '↑ 먼저') : null,
-              zi >= 0 && zi < zoneIds.length - 1 ? h('button', { type: 'button', class: 'pl-btn small', onclick: () => moveZone(g.id, 1) }, '↓ 나중에') : null,
-              g.reversible
-                ? h(
-                    'button',
-                    {
-                      type: 'button',
-                      class: `pl-btn small${prefs.reversed.includes(g.id) ? ' on' : ''}`,
-                      'aria-pressed': String(prefs.reversed.includes(g.id)),
-                      onclick: () => {
-                        prefs.reversed = prefs.reversed.includes(g.id) ? prefs.reversed.filter((z) => z !== g.id) : [...prefs.reversed, g.id];
-                        savePrefs();
-                        renderRoute();
-                      }
-                    },
-                    '⇄ 반대로 돌기'
-                  )
-                : null
-            )
-          ),
-          g.id === 'unknown' ? h('p', { class: 'pl-hint' }, '부스 위치가 비어 있거나 배치도에 없는 번호입니다. 대시보드의 [편집]에서 위치를 확인해 주세요.') : null,
-          g.zone ? mapSvg(g) : null,
-          h('ol', { class: 'pl-stops' }, g.stops.map((st) => stopRow(st, g)))
-        );
-      });
+      const sections = who ? personSections(plan, who, groups) : everyoneSections(plan);
+      if (!sections.length) sections.push(h('div', { class: 'pl-empty' }, h('h3', null, `${prefs.day}에 ${who.label} 님이 들를 부스가 없습니다`), h('p', null, '[모두 보기]에서 갈 사람을 정할 수 있습니다.')));
       body.replaceChildren(...sections);
       for (const sec of sections) {
         const sc = sec.querySelector('.pl-map-scroll');
@@ -1035,6 +1407,7 @@
           sc.scrollLeft = kept;
         } else {
           const target = sec.querySelector('.pl-m-stop.next') || sec.querySelector('.pl-m-stop');
+          if (!target) continue;
           const r = target.getBoundingClientRect();
           sc.scrollLeft = r.left - sc.getBoundingClientRect().left - sc.clientWidth / 2;
         }
@@ -1042,11 +1415,15 @@
     }
 
     // ---------- printable document (route + shopping list) ----------
-    function dayDocument(day, withCrops, pending) {
-      const groups = routeOf(day);
+    function personDocument({ plan, p, groups }, withCrops, pending) {
       const total = groups.reduce((n, g) => n + g.stops.length, 0);
       const heading = (part) =>
-        h('div', { class: 'pl-doc-head' }, h('h1', null, `${day} ${part}`), h('span', null, `${opts.eventCode || ''} · 부스 ${total}곳`));
+        h(
+          'div',
+          { class: 'pl-doc-head' },
+          h('h1', null, `${plan.day} ${part}${hasTeam() ? ` · ${p.name}` : ''}`),
+          h('span', null, `${opts.eventCode || ''} · 부스 ${total}곳`)
+        );
       const zoneTitle = (g) => h('h2', null, g.label, h('small', null, `${g.stops.length}곳`));
       const box = () => h('i', { class: 'pl-doc-box' });
 
@@ -1058,7 +1435,7 @@
           h(
             'div',
             { class: 'pl-doc-zone' },
-            h('div', { class: 'pl-doc-map' }, zoneTitle(g), g.zone ? mapSvg(g, true) : null),
+            h('div', { class: 'pl-doc-map' }, zoneTitle(g), g.zone ? mapSvg(g.zone, g.label, [{ stops: g.stops }], { paper: true }) : null),
             h(
               'ol',
               { class: 'pl-doc-order' },
@@ -1070,22 +1447,30 @@
 
       const buyRow = (st) => {
         const b = st.booth;
-        const lines = buyLines(b);
-        const memo = opts.getMemo?.(b.id)?.trim();
-        const crops = withCrops ? b.images.flatMap((im) => marksOf(b, im.key).map((m) => cropCanvas(im, m, 88, pending))) : [];
+        const memo = p.me ? memoOf(b) : '';
+        const things = (q) => {
+          const lines = linesOf(q, b);
+          const crops = withCrops ? circlesOf(q, b).map(({ im, m }) => cropCanvas(im, m, 88, pending)) : [];
+          return h(
+            'div',
+            { class: 'pl-doc-for' },
+            crops.length ? h('div', { class: 'pl-doc-crops' }, crops) : null,
+            h(
+              'div',
+              { class: 'pl-doc-buy' },
+              hasTeam() ? h('b', null, q === p ? `${q.name} (본인)` : q.name) : null,
+              lines.length
+                ? h('ul', null, lines.map((l) => h('li', null, box(), h('span', null, l))))
+                : h('div', { class: 'pl-doc-blank' }, h('i'), h('i')),
+              q === p && memo ? h('p', null, `메모: ${memo}`) : null
+            )
+          );
+        };
         return h(
           'div',
           { class: 'pl-doc-row' },
           h('div', { class: 'pl-doc-who' }, box(), h('b', null, String(st.no)), h('div', null, h('strong', null, spaceText(b)), h('div', null, b.circleName), b.authorName ? h('small', null, b.authorName) : null)),
-          crops.length ? h('div', { class: 'pl-doc-crops' }, crops) : null,
-          h(
-            'div',
-            { class: 'pl-doc-buy' },
-            lines.length
-              ? h('ul', null, lines.map((l) => h('li', null, box(), h('span', null, l))))
-              : h('div', { class: 'pl-doc-blank' }, h('i'), h('i')),
-            memo ? h('p', null, `메모: ${memo}`) : null
-          )
+          h('div', { class: 'pl-doc-things' }, buysFor(plan, p, b).map(things))
         );
       };
       const buyPart = h(
@@ -1103,11 +1488,13 @@
       const pageTitle = document.title;
       const returnFocus = document.activeElement;
       let scope = prefs.day;
+      let who = people.some((p) => p.id === prefs.person) ? prefs.person : hasTeam() ? 'all' : me.id;
       let withCrops = true;
       let pending = [];
 
       const paper = h('div', { class: 'pl-paper' });
       const scopeRow = h('div', { class: 'pl-group' });
+      const whoRow = h('div', { class: 'pl-group' });
       const info = h('p', { class: 'pl-hint' });
       const printBtn = h('button', { type: 'button', class: 'pl-btn on', onclick: print }, 'PDF로 저장 / 인쇄');
       const cropInput = h('input', { type: 'checkbox', checked: true });
@@ -1129,13 +1516,13 @@
             h('label', { class: 'pl-check' }, cropInput, h('span', null, '동그라미 친 그림 넣기')),
             h('div', { class: 'pl-group pl-print-actions' }, printBtn, closeBtn)
           ),
+          whoRow,
           info
         ),
         paper
       );
 
       function draw() {
-        const targets = scope === 'all' ? dayList : [scope];
         pending = [];
         scopeRow.replaceChildren(
           ...chips([...dayList.map((d) => [d, d]), ...(dayList.length > 1 ? [['all', '전체 일차']] : [])], scope, (k) => {
@@ -1143,12 +1530,27 @@
             draw();
           })
         );
-        paper.replaceChildren(...targets.flatMap((d) => dayDocument(d, withCrops, pending)));
-        const list = booths.filter((b) => isChecked(b) && targets.includes(b.day || '미분류'));
-        const written = list.filter((b) => buyLines(b).length).length;
-        info.textContent = `살 물건을 적은 부스 ${written}곳, 빈칸으로 둔 부스 ${list.length - written}곳. 인쇄 창이 열리면 대상(프린터)을 'PDF로 저장'으로 고르세요.`;
+        whoRow.replaceChildren(
+          ...(hasTeam()
+            ? chips([...people.map((p) => [p.id, [dot(p), p.label]]), ['all', '모두 (사람마다 따로)']], who, (k) => {
+                who = k;
+                draw();
+              })
+            : [])
+        );
+        const sheets = (scope === 'all' ? dayList : [scope]).flatMap((d) => {
+          const plan = dayPlan(d);
+          return plan.going.filter((p) => who === 'all' || p.id === who).map((p) => ({ plan, p, groups: routeOf(plan, p) })).filter((x) => x.groups.length);
+        });
+        paper.replaceChildren(
+          ...(sheets.length ? sheets.flatMap((x) => personDocument(x, withCrops, pending)) : [h('p', null, '이 일차에는 들를 부스가 없습니다.')])
+        );
+        const rows = sheets.flatMap(({ plan, p, groups }) => groups.flatMap((g) => g.stops.flatMap((st) => buysFor(plan, p, st.booth).map((q) => linesOf(q, st.booth).length > 0))));
+        const written = rows.filter(Boolean).length;
+        info.textContent = `살 물건을 적은 부스 ${written}곳, 빈칸으로 둔 부스 ${rows.length - written}곳. 인쇄 창이 열리면 대상(프린터)을 'PDF로 저장'으로 고르세요.`;
+        printBtn.disabled = !sheets.length;
         // Browsers suggest the page title as the PDF file name.
-        document.title = [opts.eventCode, '동선_살물건', scope === 'all' ? '전체' : scope].filter(Boolean).join('_');
+        document.title = [opts.eventCode, '동선_살물건', scope === 'all' ? '전체' : scope, hasTeam() && (people.find((p) => p.id === who)?.name || '모두')].filter(Boolean).join('_');
       }
       async function print() {
         printBtn.disabled = true;
@@ -1187,12 +1589,16 @@
       }
     }
     function setData(next) {
-      booths = next.booths;
+      if (next.team) opts.team = next.team;
+      if (next.prefs) Object.assign(prefs, next.prefs);
+      if (next.booths) opts.booths = next.booths;
+      setBooths(opts.booths, opts.team);
       if (next.eventCode !== undefined) opts.eventCode = next.eventCode;
       srcCache.clear();
       if (!viewer) show(view);
     }
-    return { show, setData, isBusy: () => Boolean(viewer) };
+    const colorOf = (id) => people.find((p) => p.id === id)?.color || 'transparent';
+    return { show, setData, colorOf, isBusy: () => Boolean(viewer) };
   }
 
   globalThis.ShinagakiPlanner = { mount };

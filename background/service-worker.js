@@ -11,13 +11,14 @@ import {
   appendLog,
   mergeBoothRecord,
   dedupeStrings,
-  getAllPlans
+  getAllPlans,
+  getTeam
 } from '../lib/storage.js';
 import { extractXHandle } from '../lib/scoring.js';
 import { comiketNumber, verdictRank } from '../lib/info-filter.js';
 import { boothStatus, refilterBooth, screenPost, titleVerdict } from '../lib/screening.js';
 import { collectFromPixiv } from '../lib/pixiv-client.js';
-import { fetchAndCacheImage } from '../lib/image-fetcher.js';
+import { fetchAndCacheImage, smallCopy } from '../lib/image-fetcher.js';
 
 let runState = {
   running: false,
@@ -111,6 +112,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg.type === 'FETCH_SINGLE_IMAGE') {
     fetchAndCacheImage(msg.url, msg.options || {})
       .then((res) => sendResponse({ ok: true, ...res }))
+      .catch((err) => sendResponse({ ok: false, error: err.message }));
+    return true;
+  }
+
+  if (msg.type === 'SHARE_IMAGE') {
+    smallCopy(msg.url)
+      .then((dataUrl) => sendResponse({ ok: Boolean(dataUrl), dataUrl }))
       .catch((err) => sendResponse({ ok: false, error: err.message }));
     return true;
   }
@@ -860,6 +868,10 @@ async function cacheAllImagesJob(boothIds) {
   const booths = await getAllBooths();
   const idSet = Array.isArray(boothIds) ? new Set(boothIds.map(String)) : null;
   const targets = booths.filter((b) => (idSet ? idSet.has(String(b.id)) : true));
+  if (!idSet) {
+    // Booths that only merged friends have
+    for (const b of Object.values((await getTeam()).booths)) targets.push({ images: b.images.map((im) => ({ url: im.key })) });
+  }
   let ok = 0;
   let fail = 0;
 
