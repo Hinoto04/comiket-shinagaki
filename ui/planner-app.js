@@ -43,11 +43,20 @@
    *   team:     { me: { id, name }, members: [{ id, name, picks: { [boothId]: { buy, marks } }, route }], booths: { [id]: booth } },
    *             friends' picks and the booths only they have; meSuffix is put behind the user's own name
    *   eventCode, resolveSrc(key) → string|Promise<string>, savePlan(id, plan), savePrefs(prefs),
-   *   getVisited(id), setVisited(id, bool), getMemo(id), notices: [Node|string], galleryNotice() → string, onChange()
+   *   getVisited(id), setVisited(id, bool), getMemo(id), notices: [Node|string], galleryNotice() → string, onChange(),
+   *   hints: { empty, image, place }   what to do when there are no booths / a picture is missing / a booth has no place,
+   *   boothActions(booth) → [Node]     extra buttons for a booth,
+   *   onLayer(close), onLayerClosed()  a full-screen layer opened / closed (the phone's back button closes it)
    * }
    */
   function mount(root, opts) {
     const plans = opts.plans;
+    const hints = {
+      empty: '먼저 대시보드에서 부스 목록과 인포를 수집해 주세요.',
+      image: '대시보드에서 [이미지 오프라인 캐시]를 실행해 보세요.',
+      place: '대시보드의 [편집]에서 위치를 확인해 주세요.',
+      ...opts.hints
+    };
     const prefs = { day: '', zoneOrder: [], reversed: [], ...opts.prefs };
     let view = 'gallery';
     let filter = opts.booths.some((b) => b.images.length) ? 'info' : 'all';
@@ -376,7 +385,7 @@
       const check = checkButton(b);
       const marksLabel = h('span', { class: 'pl-marks' });
       const buy = buyField(b);
-      const foot = h('div', { class: 'pl-tile-foot' }, check, marksLabel);
+      const foot = h('div', { class: 'pl-tile-foot' }, check, marksLabel, opts.boothActions?.(b));
       const el = h('article', { class: 'pl-tile' });
       let svgHost = null;
 
@@ -464,7 +473,7 @@
       body.replaceChildren(
         shown.length
           ? h('div', { class: 'pl-grid' }, [...tiles.values()].map((t) => t.el))
-          : h('div', { class: 'pl-empty' }, h('h3', null, '조건에 맞는 부스가 없습니다'), h('p', null, booths.length ? '위의 필터나 검색어를 바꿔 보세요.' : '먼저 대시보드에서 부스 목록과 인포를 수집해 주세요.'))
+          : h('div', { class: 'pl-empty' }, h('h3', null, '조건에 맞는 부스가 없습니다'), h('p', null, booths.length ? '위의 필터나 검색어를 바꿔 보세요.' : hints.empty))
       );
     }
 
@@ -667,7 +676,7 @@
             sync();
           };
           img.onerror = () => {
-            status.textContent = '이미지를 불러오지 못했습니다. 대시보드에서 [이미지 오프라인 캐시]를 실행해 보세요.';
+            status.textContent = `이미지를 불러오지 못했습니다. ${hints.image}`;
           };
           img.alt = `${booth.circleName} 인포`;
           if (src) img.src = src;
@@ -828,6 +837,7 @@
         if (view === 'route') renderRoute();
         else renderGalleryBar();
         returnFocus?.focus?.();
+        opts.onLayerClosed?.();
       }
 
       viewer = { refresh: sync };
@@ -838,6 +848,7 @@
       setMode('draw');
       load(pos);
       closeBtn.focus();
+      opts.onLayer?.(close);
     }
 
     // ---------- route ----------
@@ -976,6 +987,7 @@
     function editRoute(p, change) {
       if (p.me) Object.assign(prefs, change);
       else prefs.routes = { ...prefs.routes, [p.id]: { ...prefs.routes?.[p.id], ...change } };
+      prefs.routeAt = Date.now(); // decides which device's order stays when two are joined
       savePrefs();
     }
     const isDone = (p, b) => (p.me && !b.guest ? opts.getVisited(b.id) : Boolean(prefs.done?.[p.id]?.[b.id]));
@@ -1132,6 +1144,7 @@
                   '나도 살 것 있음'
                 )
               : null,
+            opts.boothActions?.(b),
             hasTeam() ? goerSelect(plan, b) : null
           )
         ),
@@ -1144,7 +1157,7 @@
         'section',
         { class: 'pl-zone', 'data-zone': g.id },
         h('div', { class: 'pl-zone-head' }, h('h2', null, g.label, h('small', null, `${g.stops.length}곳`)), h('div', { class: 'pl-group' }, tools)),
-        g.id === 'unknown' ? h('p', { class: 'pl-hint' }, '부스 위치가 비어 있거나 배치도에 없는 번호입니다. 대시보드의 [편집]에서 위치를 확인해 주세요.') : null,
+        g.id === 'unknown' ? h('p', { class: 'pl-hint' }, `부스 위치가 비어 있거나 배치도에 없는 번호입니다. ${hints.place}`) : null,
         map,
         h('ol', { class: 'pl-stops' }, stops)
       );
@@ -1567,6 +1580,7 @@
         document.title = pageTitle;
         el.remove();
         returnFocus?.focus?.();
+        opts.onLayerClosed?.();
       }
 
       draw();
@@ -1574,6 +1588,7 @@
       document.documentElement.classList.add('pl-lock', 'pl-printing');
       document.addEventListener('keydown', onKey);
       printBtn.focus();
+      opts.onLayer?.(close);
     }
 
     // ---------- public ----------

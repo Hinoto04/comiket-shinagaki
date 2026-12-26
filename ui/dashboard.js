@@ -19,7 +19,7 @@ import {
   mergeBoothRecord,
   dedupeStrings
 } from '../lib/storage.js';
-import { compareBoothsBySpace, parseImportedText } from '../lib/scoring.js';
+import { compareBoothsBySpace, decodeText, parseImportedText } from '../lib/scoring.js';
 import { boothStatus, hasAdopted } from '../lib/screening.js';
 import { generateGeminiPrompts, parseGeminiJsonResponse } from '../lib/prompt-generator.js';
 import { exportReport } from '../lib/export-report.js';
@@ -813,17 +813,7 @@ function bindEvents() {
   el('importFile').onchange = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const buf = await file.arrayBuffer();
-    let text = new TextDecoder('utf-8').decode(buf);
-    // Auto-fallback to Shift-JIS for official circle.ms CSV files
-    if ((text.match(/\uFFFD/g) || []).length > 3) {
-      try {
-        text = new TextDecoder('shift_jis').decode(buf);
-      } catch {
-        // Keep UTF-8 text
-      }
-    }
-    el('importText').value = text;
+    el('importText').value = decodeText(await file.arrayBuffer());
   };
   el('runImportBtn').onclick = async () => {
     const items = parseImportedText(el('importText').value);

@@ -1,0 +1,104 @@
+/* Phone app shell around the shared planner (ui/planner.css). */
+html { background: #0b1120; color-scheme: dark; -webkit-text-size-adjust: 100%; }
+html[data-theme="light"] { background: #f1f5f9; color-scheme: light; }
+body {
+  --tabs: calc(58px + env(safe-area-inset-bottom));
+  min-height: 100vh;
+  min-height: 100dvh;
+  margin: 0;
+  padding: calc(10px + env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) calc(var(--tabs) + 24px) max(12px, env(safe-area-inset-left));
+  background: var(--pl-bg);
+  font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Noto Sans KR", "Yu Gothic", sans-serif;
+  line-height: 1.45;
+  -webkit-tap-highlight-color: transparent;
+}
+a { color: #60a5fa; }
+html[data-theme="light"] a { color: #1d4ed8; }
+main[hidden] { display: none; }
+input[type="text"], input[type="search"], input[type="url"], select, textarea { font-size: 16px; } /* smaller text makes iOS zoom in on focus */
+
+/* Keeps text from running under the clock when the page scrolls */
+body::before { content: ""; position: fixed; inset: 0 0 auto; z-index: 40; height: env(safe-area-inset-top); background: var(--pl-bg); }
+
+#viewTabs {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 50;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  padding-bottom: env(safe-area-inset-bottom);
+  border-top: 1px solid var(--pl-line);
+  background: var(--pl-elev);
+}
+#viewTabs .tab {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 1px;
+  height: 58px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--pl-muted);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+#viewTabs .tab span { font-size: 1.25rem; line-height: 1.25; filter: grayscale(1); opacity: 0.75; }
+#viewTabs .tab.active { color: var(--pl-text); box-shadow: inset 0 3px 0 var(--pl-accent); }
+#viewTabs .tab.active span { filter: none; opacity: 1; }
+#viewTabs .tab.badge::after { content: ""; position: absolute; top: 9px; left: calc(50% + 14px); width: 9px; height: 9px; border-radius: 50%; background: var(--pl-buy); }
+
+/* Used by the notice about the event code */
+.btn { min-height: 36px; padding: 5px 12px; border: 1px solid var(--pl-line); border-radius: 9px; background: var(--pl-card); font-weight: 600; }
+
+.pl-tile-foot { flex-wrap: wrap; }
+.pl-tile-foot .app-edit { flex: 1 1 100%; }
+.app-foot { margin: 18px 4px 0; color: var(--pl-muted); font-size: 0.8rem; }
+.app-foot p { margin: 4px 0; }
+.app-danger { border-color: var(--pl-buy); }
+
+dialog.app-sheet {
+  width: min(560px, 100%);
+  max-width: 100%;
+  max-height: calc(100% - env(safe-area-inset-top) - 24px);
+  margin: auto auto 0;
+  padding: 18px 16px calc(18px + env(safe-area-inset-bottom));
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--pl-line);
+  border-bottom: 0;
+  border-radius: 18px 18px 0 0;
+  background: var(--pl-elev);
+  color: var(--pl-text);
+}
+dialog.app-sheet::backdrop { background: rgba(2, 6, 23, 0.66); }
+.app-sheet h2 { margin: 0 0 10px; font-size: 1.1rem; overflow-wrap: anywhere; }
+.app-sheet p { margin: 0 0 12px; color: var(--pl-muted); font-size: 0.88rem; overflow-wrap: anywhere; }
+.app-sheet p.bad { color: var(--pl-text); font-weight: 700; }
+.app-sheet p:empty { display: none; }
+.app-form { display: grid; gap: 12px; }
+.app-form label { display: grid; gap: 4px; font-size: 0.82rem; font-weight: 700; }
+.app-form .two { display: grid; grid-template-columns: 1fr 1.6fr; gap: 10px; }
+.app-form input:not([type="file"]), .app-form select, .app-form textarea {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 11px;
+  border: 1px solid var(--pl-line);
+  border-radius: 10px;
+  background: var(--pl-bg);
+  color: var(--pl-text);
+  font-family: inherit;
+}
+.app-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.app-actions .pl-btn { flex: 1 1 auto; min-height: 46px; }
+.app-photos { display: flex; gap: 8px; overflow-x: auto; }
+.app-photos:empty { display: none; }
+.app-photos button { position: relative; flex: none; width: 88px; height: 118px; padding: 0; overflow: hidden; border: 1px solid var(--pl-line); border-radius: 10px; background: #060b16; }
+.app-photos img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.app-photos span { position: absolute; inset: auto 0 0; padding: 3px 0; background: rgba(2, 6, 23, 0.82); color: #fff; font-size: 0.74rem; font-weight: 700; }
+.app-photos button.out img { opacity: 0.25; }
+
+@media print {
+  #viewTabs, body::before { display: none; }
+}

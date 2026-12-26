@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https:; connect-src 'self' data: blob: https:; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <title>코미케 시나가키</title>
+  <meta name="description" content="코미케에서 살 것을 고르고 동선대로 도는 휴대폰 앱. 인터넷 없이도 열립니다." />
+  <meta name="theme-color" content="#0b1120" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="시나가키" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icon-192.png" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+  <link rel="stylesheet" href="../ui/planner.css" />
+  <link rel="stylesheet" href="app.css" />
+  <script src="theme.js"></script>
+</head>
+<body class="pl-root">
+  <main id="planner"></main>
+  <main id="team" hidden></main>
+  <main id="device" hidden></main>
+  <nav id="viewTabs" aria-label="화면 전환">
+    <button type="button" class="tab" data-view="gallery"><span aria-hidden="true">⭕</span>고르기</button>
+    <button type="button" class="tab" data-view="route"><span aria-hidden="true">🗺️</span>동선</button>
+    <button type="button" class="tab" data-view="team"><span aria-hidden="true">👥</span>같이 가기</button>
+    <button type="button" class="tab" data-view="device"><span aria-hidden="true">📱</span>내 기기</button>
+  </nav>
+  <noscript>이 앱은 자바스크립트가 켜져 있어야 합니다.</noscript>
+  <script src="../lib/venue-route.js"></script>
+  <script src="../ui/planner-app.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

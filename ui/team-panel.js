@@ -1,33 +1,19 @@
 // "같이 가기" tab: make a share file, merge friends' files, see who has been merged.
 import { getSettings, getTeam, saveSettings } from '../lib/storage.js';
-import { saveFile } from '../lib/export-report.js';
+import { announceBooths, isCollecting, saveFile } from '../lib/platform.js';
 import { buildShare, mergeShare, readShare, removeMember } from '../lib/team.js';
-
-function h(tag, props, ...kids) {
-  const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(props || {})) {
-    if (k.startsWith('on') || typeof v === 'boolean') node[k] = v;
-    else node.setAttribute(k, v);
-  }
-  node.append(...kids.flat().filter((c) => c !== null && c !== undefined));
-  return node;
-}
+import { h, panelTools } from './dom.js';
 
 /**
  * host: { ownPicks() → [day], dayOf(boothId) → day, colorOf(personId) → css color,
  *         changed() → reload booths, team and prefs into the planner, openRoute() }
  */
 export function mountTeamPanel(root, host) {
-  let busy = false;
-  const result = h('div', { class: 'pl-team-result', 'aria-live': 'polite' });
-  const say = (lines, bad = false) => {
-    result.classList.toggle('bad', bad);
-    result.replaceChildren(...[lines].flat().filter(Boolean).map((l) => h('p', null, l)));
-  };
+  const { result, say, work } = panelTools();
 
   const nameInput = h('input', { type: 'text', class: 'pl-search', id: 'teamName', maxlength: '20', placeholder: '친구에게 보일 이름' });
   const shareBtn = h('button', { type: 'button', class: 'pl-btn on', onclick: share }, '📤 공유 파일 만들기');
-  const fileInput = h('input', { type: 'file', accept: '.json,application/json', multiple: true, hidden: true });
+  const fileInput = h('input', { type: 'file', accept: '.json,.txt,application/json,text/plain', multiple: true, hidden: true });
   const mergeBtn = h('button', { type: 'button', class: 'pl-btn on', onclick: () => fileInput.click() }, '📥 공유 파일 불러오기');
   const picks = h('span', { class: 'pl-hint' });
   const members = h('div', { class: 'pl-members' });
@@ -57,23 +43,6 @@ export function mountTeamPanel(root, host) {
     result
   );
 
-  async function work(button, label, fn) {
-    if (busy) return;
-    busy = true;
-    const text = button.textContent;
-    button.disabled = true;
-    button.textContent = label;
-    try {
-      await fn();
-    } catch (err) {
-      say(err.message, true);
-    } finally {
-      busy = false;
-      button.disabled = false;
-      button.textContent = text;
-    }
-  }
-
   function share() {
     const name = nameInput.value.trim();
     if (!name) {
@@ -98,8 +67,7 @@ export function mountTeamPanel(root, host) {
   function merge(files) {
     if (!files.length) return;
     return work(mergeBtn, '합치는 중…', async () => {
-      const state = await chrome.runtime.sendMessage({ type: 'GET_STATE' }).catch(() => null);
-      if (state?.state?.running) throw new Error('수집이 끝난 뒤에 불러와 주세요.');
+      if (await isCollecting()) throw new Error('수집이 끝난 뒤에 불러와 주세요.');
       const lines = [];
       let failed = false;
       let infos = 0;
@@ -128,7 +96,7 @@ export function mountTeamPanel(root, host) {
         }
       }
       await host.changed();
-      if (infos) chrome.runtime.sendMessage({ type: 'PROGRESS_UPDATE', boothsUpdated: true }).catch(() => {});
+      if (infos) announceBooths();
       say(lines, failed);
     });
   }
