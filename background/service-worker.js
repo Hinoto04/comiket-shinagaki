@@ -617,8 +617,8 @@ async function startCollectionJob(targets, options) {
         booth.status = boothStatus(booth);
         booth.needsPrompt = booth.status === 'missing' || booth.status === 'candidate' || booth.status === 'error';
 
-        // Pre-cache images in IndexedDB if embedInHtml is enabled
-        if (settings.images.embedInHtml) {
+        // Pre-cache images in IndexedDB for offline viewing, PDF export, and phone transfer
+        if (settings.images.embedInHtml !== false) {
           const toCache = [];
           if (booth.circleCutUrl) toCache.push(booth.circleCutUrl);
           for (const img of booth.images || []) {

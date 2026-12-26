@@ -145,6 +145,7 @@ export async function startPlanner({ plannerOptions = {}, galleryNotice, onShow 
   return {
     show: (view) => show(VIEWS.includes(view) ? view : 'gallery'),
     reload,
-    hasData: () => booths.length > 0 || team.members.length > 0
+    hasData: () => booths.length > 0 || team.members.length > 0,
+    openPdf: () => planner.openPdf()
   };
 }

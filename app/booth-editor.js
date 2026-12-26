@@ -132,7 +132,7 @@ export async function editBooth(id, changed) {
     h(
       'div',
       { class: 'app-form' },
-      h('div', { class: 'pl-row' }, h('button', { type: 'button', class: 'pl-btn', onclick: () => picker.click() }, '📷 인포 사진 추가'), picker),
+      h('div', { class: 'pl-row' }, h('button', { type: 'button', class: 'pl-btn', onclick: () => picker.click() }, '인포 사진 추가'), picker),
       photos,
       h('div', { class: 'two' }, field('일차', day), field('부스 위치', space)),
       field('서클명', name),

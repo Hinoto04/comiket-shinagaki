@@ -1,5 +1,4 @@
 import { getAllBooths } from '../lib/storage.js';
-import { exportReport } from '../lib/export-report.js';
 
 const elTotal = document.getElementById('sTotal');
 const elFound = document.getElementById('sFound');
@@ -8,7 +7,6 @@ const elMiss = document.getElementById('sMiss');
 const elTabStatus = document.getElementById('tabStatus');
 const elScanBtn = document.getElementById('scanTabBtn');
 const elStartBtn = document.getElementById('startBtn');
-const elExportBtn = document.getElementById('exportBtn');
 const elDashBtn = document.getElementById('dashboardBtn');
 const elMsg = document.getElementById('msg');
 
@@ -29,11 +27,11 @@ async function init() {
   if (tab && /circle\.ms/i.test(tab.url || '')) {
     const isDetail = /\/Circle\/\d+/i.test(tab.url);
     elTabStatus.textContent = isDetail
-      ? '✅ circle.ms 부스 상세 페이지 감지됨'
-      : '✅ circle.ms 페이지 감지됨 (즐겨찾기 스캔 가능)';
+      ? 'circle.ms 부스 상세 페이지 감지됨'
+      : 'circle.ms 페이지 감지됨 (즐겨찾기 스캔 가능)';
     elScanBtn.disabled = false;
   } else {
-    elTabStatus.textContent = 'ℹ️ circle.ms 즐겨찾기 페이지를 열면 바로 스캔할 수 있습니다.';
+    elTabStatus.textContent = 'circle.ms 즐겨찾기 페이지를 열면 바로 스캔할 수 있습니다.';
     elScanBtn.disabled = true;
   }
 
@@ -84,10 +82,6 @@ elStartBtn.onclick = async () => {
     elStartBtn.disabled = false;
     elMsg.textContent = res?.error || '시작 실패';
   }
-};
-
-elExportBtn.onclick = async () => {
-  elMsg.textContent = (await exportReport()) ? 'HTML 파일 다운로드가 시작되었습니다.' : '내보낼 부스가 없습니다.';
 };
 
 document.getElementById('plannerBtn').onclick = () => {

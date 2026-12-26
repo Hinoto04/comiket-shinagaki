@@ -12,9 +12,9 @@ export function mountTeamPanel(root, host) {
   const { result, say, work } = panelTools();
 
   const nameInput = h('input', { type: 'text', class: 'pl-search', id: 'teamName', maxlength: '20', placeholder: '친구에게 보일 이름' });
-  const shareBtn = h('button', { type: 'button', class: 'pl-btn on', onclick: share }, '📤 공유 파일 만들기');
+  const shareBtn = h('button', { type: 'button', class: 'pl-btn on', onclick: share }, '공유 파일 만들기');
   const fileInput = h('input', { type: 'file', accept: '.json,.txt,application/json,text/plain', multiple: true, hidden: true });
-  const mergeBtn = h('button', { type: 'button', class: 'pl-btn on', onclick: () => fileInput.click() }, '📥 공유 파일 불러오기');
+  const mergeBtn = h('button', { type: 'button', class: 'pl-btn on', onclick: () => fileInput.click() }, '공유 파일 불러오기');
   const picks = h('span', { class: 'pl-hint' });
   const members = h('div', { class: 'pl-members' });
   fileInput.onchange = async () => {
@@ -136,7 +136,7 @@ export function mountTeamPanel(root, host) {
           )
         );
       }),
-      ...(team.members.length ? [h('div', { class: 'pl-row' }, h('button', { type: 'button', class: 'pl-btn', onclick: host.openRoute }, '🗺️ 동선 나누러 가기'))] : [])
+      ...(team.members.length ? [h('div', { class: 'pl-row' }, h('button', { type: 'button', class: 'pl-btn', onclick: host.openRoute }, '동선 나누러 가기'))] : [])
     );
   }
 

@@ -15,6 +15,7 @@ import {
   putCachedImage,
   deletePlan,
   clearAllPlans,
+  getTeam,
   clearTeam,
   mergeBoothRecord,
   dedupeStrings
@@ -22,7 +23,6 @@ import {
 import { compareBoothsBySpace, decodeText, parseImportedText } from '../lib/scoring.js';
 import { boothStatus, hasAdopted } from '../lib/screening.js';
 import { generateGeminiPrompts, parseGeminiJsonResponse } from '../lib/prompt-generator.js';
-import { exportReport } from '../lib/export-report.js';
 
 let booths = [];
 let settings = null;
@@ -137,8 +137,6 @@ function renderGrid() {
   el('boothGrid').style.display = isViewer ? 'none' : 'grid';
   el('viewerGrid').style.display = isViewer ? 'grid' : 'none';
   el('viewerStats').style.display = isViewer ? 'flex' : 'none';
-  el('unapproveAllBtn').style.display = isViewer ? 'none' : 'inline-flex';
-  el('refilterBtn').style.display = isViewer ? 'none' : 'inline-flex';
   el('statusFilter').style.display = isViewer ? 'none' : 'inline-block';
 
   if (isViewer) {
@@ -185,7 +183,7 @@ function renderGrid() {
                   <img class="previewable" src="${esc(src)}" data-preview-src="${esc(fullSrc)}" data-preview-meta="${esc(metaLabel)}" data-lb-booth="${esc(b.id)}" data-lb-idx="${idx}" loading="lazy" alt="${esc(im.title || '')}" />
                   <div class="thumb-meta">
                     <span>${esc(im.source)}</span>
-                    <button class="thumb-btn ${on ? 'on' : ''}" data-toggle-img="${esc(b.id)}" data-idx="${idx}">${on ? '✓ 채택됨' : '채택'}</button>
+                    <button class="thumb-btn ${on ? 'on' : ''}" data-toggle-img="${esc(b.id)}" data-idx="${idx}">${on ? '채택됨' : '채택'}</button>
                   </div>
                 </div>`;
               })
@@ -207,7 +205,7 @@ function renderGrid() {
             <div class="badges">
               <span class="badge day">${color ? `<span class="dot" style="background:${color.hex}"></span>` : ''}${esc(b.day || '미분류')}</span>
               ${b.space ? `<span class="badge space">${esc(b.space)}</span>` : ''}
-              <span class="badge ${st.badge}">${st.emoji} ${st.label}</span>
+              <span class="badge ${st.badge}">${st.label}</span>
             </div>
             <h3 class="bname">${esc(b.circleName)}</h3>
             ${b.authorName ? `<div class="bauthor">${esc(b.authorName)}</div>` : ''}
@@ -219,11 +217,8 @@ function renderGrid() {
         ${accountsHtml(b)}
         ${itemsHtml}
         <div class="bfoot">
-          <label class="chk"><input type="checkbox" data-flag-prompt="${esc(b.id)}" ${b.needsPrompt ? 'checked' : ''} /> Gemini 대상</label>
-          <div style="display:flex;gap:5px;">
-            <button class="btn small" data-recollect="${esc(b.id)}">재수집</button>
-            <button class="btn small" data-edit="${esc(b.id)}">편집/이미지추가</button>
-          </div>
+          <button class="btn small" data-recollect="${esc(b.id)}">재수집</button>
+          <button class="btn small" data-edit="${esc(b.id)}">편집</button>
         </div>
       </article>`;
     })
@@ -247,17 +242,6 @@ function renderGrid() {
   });
 
   bindPreviewAndLightbox(el('boothGrid'));
-
-  el('boothGrid').querySelectorAll('[data-flag-prompt]').forEach((chk) => {
-    chk.onchange = async () => {
-      const b = await getBooth(chk.dataset.flagPrompt);
-      if (!b) return;
-      b.needsPrompt = chk.checked;
-      await putBooth(b);
-      const local = booths.find((x) => String(x.id) === String(b.id));
-      if (local) local.needsPrompt = chk.checked;
-    };
-  });
 
   el('boothGrid').querySelectorAll('[data-recollect]').forEach((btn) => {
     btn.onclick = async () => {
@@ -312,7 +296,7 @@ function renderViewerGrid() {
   if (approvedBooths.length === 0) {
     el('viewerGrid').innerHTML = `<div class="empty-box" style="grid-column:1/-1;">
       <h3>채택된 인포 이미지가 아직 없습니다</h3>
-      <p><strong>[🛠️ 후보 검토]</strong> 모드에서 이미지에 마우스를 올려 확인한 뒤, 진짜 인포(お品書き)만 <strong>[채택]</strong> 버튼을 눌러 담아보세요.</p>
+      <p><strong>[후보 검토]</strong> 모드에서 이미지에 마우스를 올려 확인한 뒤, 진짜 인포(お品書き)만 <strong>[채택]</strong> 버튼을 눌러 담아보세요.</p>
     </div>`;
     return;
   }
@@ -459,12 +443,12 @@ function goodsHtml(b, open = false) {
   if (!goods.length) return '';
   const pages = (g) => (/^\d+$/.test(g.pages || '') ? `${g.pages}쪽` : g.pages);
   return `<details class="goods" ${open ? 'open' : ''}>
-    <summary>📋 circle.ms 판매 목록 ${goods.filter((g) => g.name).length || goods.length}개</summary>
+    <summary>circle.ms 판매 목록 ${goods.filter((g) => g.name).length || goods.length}개</summary>
     <table class="items-table"><thead><tr><th>이름</th><th>사이즈</th><th class="price">가격</th></tr></thead><tbody>
       ${goods
         .map((g) => {
           const cover = cachedImages.get(g.cover);
-          return `<tr><td>${cover ? `<img class="good-cover" src="${esc(cover)}" alt="" loading="lazy" />` : ''}${g.isNew ? '🆕 ' : ''}${esc(g.name)}${g.note ? `<div class="good-note">${esc(g.note)}</div>` : ''}</td><td>${esc([g.size, pages(g)].filter(Boolean).join(' ') || '-')}</td><td class="price">${g.price ? '¥' + Number(g.price).toLocaleString() : esc(g.priceText || '-')}</td></tr>`;
+          return `<tr><td>${cover ? `<img class="good-cover" src="${esc(cover)}" alt="" loading="lazy" />` : ''}${g.isNew ? '[신간] ' : ''}${esc(g.name)}${g.note ? `<div class="good-note">${esc(g.note)}</div>` : ''}</td><td>${esc([g.size, pages(g)].filter(Boolean).join(' ') || '-')}</td><td class="price">${g.price ? '¥' + Number(g.price).toLocaleString() : esc(g.priceText || '-')}</td></tr>`;
         })
         .join('')}
     </tbody></table>
@@ -616,7 +600,7 @@ function renderLightboxFrame() {
   const approveBtn = el('lbToggleApprove');
   if (it.boothId !== null && it.imgIdx >= 0) {
     approveBtn.style.display = 'inline-flex';
-    approveBtn.textContent = it.approved ? '✓ 채택됨 (해제)' : '이 이미지 채택';
+    approveBtn.textContent = it.approved ? '채택 해제' : '이 이미지 채택';
     approveBtn.className = it.approved ? 'btn small success' : 'btn small primary';
   } else {
     approveBtn.style.display = 'none';
@@ -627,7 +611,7 @@ function renderLightboxFrame() {
 function renderCollectScope() {
   const skip = settings.collect?.skipAdopted === true;
   el('skipAdopted').checked = skip;
-  el('collectBtn').textContent = skip ? `🚀 인포 없는 ${booths.filter((b) => !hasAdopted(b)).length}곳만 수집` : '🚀 시나가키 수집 시작';
+  el('collectBtn').textContent = skip ? `인포 없는 ${booths.filter((b) => !hasAdopted(b)).length}곳만 수집` : '인포 수집 시작';
 }
 
 function applyRunState(state) {
@@ -639,7 +623,7 @@ function applyRunState(state) {
   el('progressBar').style.display = state.running ? 'block' : 'none';
   if (state.running) {
     const pct = state.total > 0 ? Math.round((state.current / state.total) * 100) : 0;
-    el('progText').textContent = `[${state.phase}] ${state.currentBoothName || '작업 중...'}` + (state.xBlocked ? ` (⚠️ X 중단: ${state.xBlockReason})` : '');
+    el('progText').textContent = `[${state.phase}] ${state.currentBoothName || '작업 중...'}` + (state.xBlocked ? ` (X 중단: ${state.xBlockReason})` : '');
     el('progCount').textContent = `${state.current} / ${state.total} (${pct}%)`;
     el('progFill').style.width = `${pct}%`;
   }
@@ -670,6 +654,18 @@ function bindEvents() {
   });
   document.querySelectorAll('.modal').forEach((m) => {
     m.onclick = (e) => { if (e.target === m) m.classList.remove('open'); };
+  });
+
+  // More tools dropdown
+  const moreMenu = el('moreMenu');
+  moreMenu.querySelectorAll('.menu-item').forEach((item) => {
+    item.addEventListener('click', () => { moreMenu.open = false; });
+  });
+  document.addEventListener('click', (e) => {
+    if (moreMenu.open && !moreMenu.contains(e.target)) moreMenu.open = false;
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && moreMenu.open) moreMenu.open = false;
   });
 
   el('searchInput').oninput = renderGrid;
@@ -795,17 +791,13 @@ function bindEvents() {
     }
     const res = await chrome.runtime.sendMessage({
       type: 'START_COLLECTION',
-      options: { skipAdopted: el('skipAdopted').checked }
+      options: { skipAdopted: settings.collect?.skipAdopted === true }
     });
     if (!res?.ok) alert(res?.error || '수집 시작 실패');
   };
   el('goodsBtn').onclick = async () => {
     const res = await chrome.runtime.sendMessage({ type: 'START_COLLECTION', options: { goodsOnly: true } });
     if (!res?.ok) alert(res?.error || '시작하지 못했습니다.');
-  };
-  el('skipAdopted').onchange = async () => {
-    settings = await saveSettings({ collect: { skipAdopted: el('skipAdopted').checked } });
-    renderCollectScope();
   };
   el('stopBtn').onclick = () => chrome.runtime.sendMessage({ type: 'STOP_COLLECTION' });
 
@@ -815,7 +807,7 @@ function bindEvents() {
     el('cacheBtn').textContent = '캐시 중...';
     const res = await chrome.runtime.sendMessage({ type: 'CACHE_ALL_IMAGES' });
     el('cacheBtn').disabled = false;
-    el('cacheBtn').textContent = '💾 이미지 오프라인 캐시';
+    el('cacheBtn').textContent = '이미지 오프라인 캐시';
     if (res?.ok) {
       cachedImages = await getAllCachedImages();
       renderSummary();
@@ -824,9 +816,14 @@ function bindEvents() {
     }
   };
 
-  // Export HTML
-  el('exportBtn').onclick = async () => {
-    if (!(await exportReport())) alert('내보낼 부스가 없습니다.');
+  // Export PDF (opens planner preview)
+  el('pdfBtn').onclick = async () => {
+    const team = await getTeam();
+    if (!booths.length && !team.members.length) {
+      alert('내보낼 부스가 없습니다.');
+      return;
+    }
+    chrome.tabs.create({ url: chrome.runtime.getURL('ui/planner.html#pdf') });
   };
 
   // Info gallery / circle marks / route
@@ -834,6 +831,7 @@ function bindEvents() {
 
   // Import CSV / URLs
   el('importBtn').onclick = () => openModal('importModal');
+  el('emptyImportBtn').onclick = () => openModal('importModal');
   el('importFile').onchange = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -922,18 +920,18 @@ function bindEvents() {
         await putBooth(b);
         applied++;
       }
-      el('geminiImportMsg').textContent = `✅ ${applied}개 부스에 Gemini 결과를 반영했습니다.`;
+      el('geminiImportMsg').textContent = `${applied}개 부스에 Gemini 결과를 반영했습니다.`;
       await reloadData();
     } catch (err) {
-      el('geminiImportMsg').textContent = `❌ ${err.message}`;
+      el('geminiImportMsg').textContent = `오류: ${err.message}`;
     }
   };
 
   // Settings modal
   el('settingsBtn').onclick = async () => {
     settings = await getSettings();
+    el('skipAdopted').checked = settings.collect?.skipAdopted === true;
     el('setEventCode').value = settings.eventCode || '';
-    el('setEventTitle').value = settings.eventTitle || '';
     el('setSrcCircleMs').checked = settings.sources?.circleMs !== false;
     el('setSrcPixiv').checked = settings.sources?.pixiv !== false;
     el('setSrcX').checked = Boolean(settings.sources?.x);
@@ -947,7 +945,6 @@ function bindEvents() {
     el('setXDelay').value = settings.x?.delayMs ?? 4200;
     el('setXOnlyIfMissing').checked = settings.x?.onlyIfMissing !== false;
     el('setXSearchByName').checked = settings.x?.searchByName !== false;
-    el('setEmbedHtml').checked = settings.images?.embedInHtml !== false;
     el('setImgMaxWidth').value = settings.images?.maxWidth ?? 1600;
     el('setImgQuality').value = settings.images?.jpegQuality ?? 0.86;
     openModal('settingsModal');
@@ -955,8 +952,8 @@ function bindEvents() {
 
   el('saveSettingsBtn').onclick = async () => {
     settings = await saveSettings({
+      collect: { skipAdopted: el('skipAdopted').checked },
       eventCode: el('setEventCode').value.trim(),
-      eventTitle: el('setEventTitle').value.trim(),
       sources: {
         circleMs: el('setSrcCircleMs').checked,
         pixiv: el('setSrcPixiv').checked,
@@ -977,12 +974,12 @@ function bindEvents() {
         searchByName: el('setXSearchByName').checked
       },
       images: {
-        embedInHtml: el('setEmbedHtml').checked,
         maxWidth: Number(el('setImgMaxWidth').value) || 1600,
         jpegQuality: Math.min(0.95, Math.max(0.5, Number(el('setImgQuality').value) || 0.86))
       }
     });
     closeModal('settingsModal');
+    renderCollectScope();
     alert('설정이 저장되었습니다.');
   };
 
@@ -1011,6 +1008,7 @@ function bindEvents() {
       pixiv: dedupeStrings(el('edPixivLinks').value.split('\n'))
     };
     b.memo = el('edMemo').value.trim();
+    b.needsPrompt = el('edNeedsPrompt').checked;
 
     const manualUrl = el('edManualImgUrl').value.trim();
     if (manualUrl) {
@@ -1066,7 +1064,11 @@ function bindEvents() {
     await clearLogs();
     el('logBody').innerHTML = '';
   };
-  el('toggleLogBtn').onclick = () => el('logBody').classList.toggle('collapsed');
+  el('toggleLogBtn').onclick = () => {
+    const collapsed = el('logBody').classList.toggle('collapsed');
+    el('toggleLogBtn').textContent = collapsed ? '펼치기' : '접기';
+    el('clearLogBtn').style.display = collapsed ? 'none' : 'inline-flex';
+  };
 }
 
 async function openEditModal(id) {
@@ -1082,6 +1084,7 @@ async function openEditModal(id) {
   el('edXLinks').value = (b.links?.x || []).join('\n');
   el('edPixivLinks').value = (b.links?.pixiv || []).join('\n');
   el('edMemo').value = b.memo || '';
+  el('edNeedsPrompt').checked = Boolean(b.needsPrompt);
   el('edManualImgUrl').value = '';
   el('edManualImgFile').value = '';
   openModal('editModal');
@@ -1108,7 +1111,7 @@ function renderPromptBatches() {
       (b, idx) => `<div class="batch-card">
         <div class="batch-head">
           <strong>배치 ${b.batchIdx}/${b.totalBatches} (${b.booths.length}개 부스)</strong>
-          <button class="btn primary small" data-copy-batch="${idx}">📋 복사</button>
+          <button class="btn primary small" data-copy-batch="${idx}">복사</button>
         </div>
         <textarea readonly id="batchText_${idx}">${esc(b.text)}</textarea>
       </div>`
@@ -1120,8 +1123,8 @@ function renderPromptBatches() {
       const idx = btn.dataset.copyBatch;
       const text = el(`batchText_${idx}`).value;
       navigator.clipboard.writeText(text).then(() => {
-        btn.textContent = '복사됨 ✓';
-        setTimeout(() => { btn.textContent = '📋 복사'; }, 1400);
+        btn.textContent = '복사됨';
+        setTimeout(() => { btn.textContent = '복사'; }, 1400);
       });
     };
   });

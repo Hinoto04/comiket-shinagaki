@@ -11,10 +11,10 @@ const drive = () => link('https://drive.google.com/drive/my-drive', '구글 드�
 /** host: { changed() → reload everything into the planner } */
 export function mountDevicePanel(root, host) {
   const { result, say, work } = panelTools();
-  const sendBtn = h('button', { type: 'button', class: 'pl-btn on', onclick: send }, '📦 전체 데이터 파일 만들기');
+  const sendBtn = h('button', { type: 'button', class: 'pl-btn on', onclick: send }, '전체 데이터 파일 만들기');
   // No accept list: phones grey out files whose type they do not know
   const fileInput = h('input', { type: 'file', hidden: true });
-  const loadBtn = h('button', { type: 'button', class: 'pl-btn on', onclick: () => fileInput.click() }, '📥 전체 데이터 파일 불러오기');
+  const loadBtn = h('button', { type: 'button', class: 'pl-btn on', onclick: () => fileInput.click() }, '전체 데이터 파일 불러오기');
   fileInput.onchange = async () => {
     const file = fileInput.files[0];
     if (file) await load(file);
@@ -46,7 +46,7 @@ export function mountDevicePanel(root, host) {
       : [
           loadCard(
             '다른 기기에서 가져오기',
-            h('p', null, 'PC 확장 프로그램의 [📱 휴대폰] 탭에서 만든 파일을 고르세요. 파일을 고르는 창에서 구글 드라이브를 열 수 있습니다. 이미 있는 것과 합쳐지며, 서로 다르면 나중에 바꾼 쪽을 따릅니다.')
+            h('p', null, 'PC 확장 프로그램의 [휴대폰] 탭에서 만든 파일을 고르세요. 파일을 고르는 창에서 구글 드라이브를 열 수 있습니다. 이미 있는 것과 합쳐지며, 서로 다르면 나중에 바꾼 쪽을 따릅니다.')
           ),
           sendCard('다른 기기로 보내기', h('p', null, `PC나 다른 휴대폰으로 옮길 파일을 만듭니다. ${all} 친구에게는 [같이 가기]의 공유 파일을 보내세요.`))
         ]),

@@ -156,7 +156,7 @@
     /** One line per person: who wants something here, and what. */
     function wantLine(p, b) {
       const n = circlesOf(p, b).length;
-      const text = [linesOf(p, b).join(', '), n ? `⭕ ${n}` : ''].filter(Boolean).join(' · ');
+      const text = [linesOf(p, b).join(', '), n ? `동그라미 ${n}` : ''].filter(Boolean).join(' · ');
       return h('div', { class: 'pl-want' }, h('b', null, dot(p), p.label), text || '살 물건을 적지 않음');
     }
 
@@ -220,22 +220,72 @@
       loadInto(img);
       return h('button', { type: 'button', class: 'pl-crop', style: `width:${c.w}px;height:${c.h}px`, title: '인포에서 보기', onclick }, img);
     }
-    /** Same cut-out as a small canvas: the PDF then carries only that part, not the full-size info. */
-    function cropCanvas(im, mark, height, pending) {
-      const c = cropBox(mark, height);
-      const canvas = h('canvas', { class: 'pl-doc-crop', width: Math.round(c.w * 3), height: Math.round(c.h * 3), style: `width:${c.w}px;height:${c.h}px` });
+    /** Full info image with circled marks overlaid, used on the route screen so prices stay visible. */
+    function infoThumb(b, im, idx, marks, color, onclick) {
+      const img = h('img', { class: 'pl-info-thumb-img', alt: `${b.circleName} 인포 ${idx + 1}`, draggable: 'false' });
+      const svg = overlay(ellipses(marks, color));
+      svg.style.visibility = 'hidden';
+      const btn = h(
+        'button',
+        { type: 'button', class: 'pl-info-thumb', title: '인포에서 보기', onclick },
+        img,
+        svg,
+        b.images.length > 1 ? h('span', { class: 'pl-count' }, `${idx + 1}/${b.images.length}`) : null
+      );
+      img.addEventListener('load', () => {
+        svg.style.visibility = '';
+      });
+      img.addEventListener('error', () => {
+        btn.classList.add('broken');
+      });
+      img.dataset.key = im.key;
+      loadInto(img);
+      return btn;
+    }
+    /** Full info image rendered to a compact canvas with circled marks baked in so printing matches every browser. */
+    function infoCanvas(im, markSets, pending) {
+      const canvas = h('canvas', { class: 'pl-doc-info-img' });
       pending.push(
         resolve(im.key)
           .then((src) => {
+            if (!src) throw new Error('missing');
             const img = new Image();
             img.src = src;
             return img.decode().then(() => img);
           })
           .then((img) => {
             const [nw, nh] = [img.naturalWidth, img.naturalHeight];
-            canvas.getContext('2d').drawImage(img, c.x0 * nw, c.y0 * nh, c.rw * nw, c.rh * nh, 0, 0, canvas.width, canvas.height);
+            const scale = Math.min(1, 800 / Math.max(nw, nh));
+            const w = Math.max(1, Math.round(nw * scale));
+            const hPx = Math.max(1, Math.round(nh * scale));
+            canvas.width = w;
+            canvas.height = hPx;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, w, hPx);
+            ctx.drawImage(img, 0, 0, w, hPx);
+            for (const { marks, color, dashed } of markSets) {
+              for (const m of marks) {
+                const haloW = Math.max(4, w * 0.015);
+                const lineW = Math.max(2.5, w * 0.008);
+                ctx.save();
+                ctx.beginPath();
+                ctx.ellipse(m.x * w, m.y * hPx, m.rx * w, m.ry * hPx, 0, 0, Math.PI * 2);
+                ctx.setLineDash([]);
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+                ctx.lineWidth = haloW;
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.ellipse(m.x * w, m.y * hPx, m.rx * w, m.ry * hPx, 0, 0, Math.PI * 2);
+                ctx.setLineDash(dashed ? [lineW * 3, lineW * 2] : []);
+                ctx.strokeStyle = color;
+                ctx.lineWidth = lineW;
+                ctx.stroke();
+                ctx.restore();
+              }
+            }
           })
-          .catch(() => canvas.replaceWith(h('span', { class: 'pl-doc-nocrop' }, '그림을 불러오지 못함')))
+          .catch(() => canvas.replaceWith(h('div', { class: 'pl-doc-nocrop' }, '인포 이미지를 불러오지 못함')))
       );
       return canvas;
     }
@@ -273,7 +323,7 @@
           ? h('button', { type: 'button', class: 'pl-good', 'data-text': itemText(g), onclick: () => toggle(itemText(g)) }, inside)
           : h('div', { class: 'pl-good' }, inside);
       });
-      return h('details', { class: 'pl-goods', open }, h('summary', null, `📋 circle.ms 판매 목록 ${goods.filter((g) => g.name).length || goods.length}개`), h('div', { class: 'pl-goods-rows' }, rows));
+      return h('details', { class: 'pl-goods', open }, h('summary', null, `circle.ms 판매 목록 ${goods.filter((g) => g.name).length || goods.length}개`), h('div', { class: 'pl-goods-rows' }, rows));
     }
 
     /**
@@ -377,7 +427,7 @@
       todo: ['아직 안 고름', (b) => listed(b) && b.images.length > 0 && !isChecked(b)],
       none: ['인포 없음', (b) => listed(b) && b.images.length === 0],
       goods: ['판매 목록 있음', (b) => listed(b) && b.goods?.length > 0],
-      team: ['👥 친구가 고른 부스', (b) => friendsOf(b).length > 0]
+      team: ['친구가 고른 부스', (b) => friendsOf(b).length > 0]
     };
 
     function renderGalleryBar() {
@@ -481,7 +531,7 @@
           h('span', { class: 'pl-space' }, b.colorHex ? h('i', { class: 'pl-dot', style: `background:${b.colorHex}` }) : null, spaceText(b)),
           h('span', { class: 'pl-day' }, dayOf(b)),
           h('strong', { class: 'pl-name' }, b.circleName),
-          b.circleUrl ? h('a', { class: 'pl-link', href: b.circleUrl, target: '_blank', rel: 'noopener' }, 'circle.ms ↗') : null
+          b.circleUrl ? h('a', { class: 'pl-link', href: b.circleUrl, target: '_blank', rel: 'noopener' }, 'circle.ms') : null
         ),
         friendsOf(b).length ? h('div', { class: 'pl-wants' }, friendsOf(b).map((p) => wantLine(p, b))) : '',
         foot,
@@ -492,7 +542,7 @@
         const n = markCount(b);
         el.classList.toggle('on', isChecked(b));
         check.querySelector('input').checked = isChecked(b);
-        marksLabel.textContent = n ? `⭕ ${n}` : '';
+        marksLabel.textContent = n ? `동그라미 ${n}` : '';
         buy.refresh();
         if (svgHost) svgHost.querySelector('.pl-overlay').replaceChildren(...rings(b, b.images[idx].key));
       }
@@ -550,13 +600,13 @@
       const title = h('div', { class: 'pl-vtitle' });
       const strip = h('div', { class: 'pl-strip' });
       const buyRow = h('div', { class: 'pl-vbuy' });
-      const undoBtn = h('button', { type: 'button', class: 'pl-btn', onclick: doUndo }, '↶ 되돌리기');
+      const undoBtn = h('button', { type: 'button', class: 'pl-btn', onclick: doUndo }, '되돌리기');
       const modeBtns = [
-        ['draw', '⭕ 동그라미'],
-        ['move', '✋ 이동']
+        ['draw', '동그라미'],
+        ['move', '이동']
       ].map(([m, label]) => h('button', { type: 'button', class: 'pl-btn', 'data-mode': m, onclick: () => setMode(m) }, label));
-      const prevBtn = h('button', { type: 'button', class: 'pl-btn', onclick: () => go(-1) }, '← 이전');
-      const nextBtn = h('button', { type: 'button', class: 'pl-btn', onclick: () => go(1) }, '다음 →');
+      const prevBtn = h('button', { type: 'button', class: 'pl-btn', onclick: () => go(-1) }, '이전');
+      const nextBtn = h('button', { type: 'button', class: 'pl-btn', onclick: () => go(1) }, '다음');
       const closeBtn = h('button', { type: 'button', class: 'pl-btn', onclick: close }, '닫기');
       const el = h(
         'div',
@@ -698,7 +748,7 @@
           h('span', { class: 'pl-space' }, spaceText(booth)),
           h('strong', null, booth.circleName),
           h('span', { class: 'pl-vpos' }, `${dayOf(booth)} · ${pos + 1}/${list.length}`),
-          im.sourceUrl ? h('a', { href: im.sourceUrl, target: '_blank', rel: 'noopener' }, '출처 ↗') : ''
+          im.sourceUrl ? h('a', { href: im.sourceUrl, target: '_blank', rel: 'noopener' }, '출처') : ''
         );
         prevBtn.disabled = pos === 0;
         nextBtn.disabled = pos === list.length - 1;
@@ -1102,7 +1152,7 @@
             renderRoute();
           }
         },
-        '⏳ 오래 걸림'
+        '오래 걸림'
       );
     }
 
@@ -1117,12 +1167,15 @@
         renderRoute();
       });
       const things = (p) => {
-        const crops = circlesOf(p, b).map(({ im, m }) => crop(b, im, m, 92, () => openInfos(b, im)));
+        const infos = b.images
+          .map((im, idx) => ({ im, idx, marks: marksBy(p, b, im.key) }))
+          .filter((x) => x.marks.length)
+          .map(({ im, idx, marks }) => infoThumb(b, im, idx, marks, p.me ? '' : p.color, () => openInfos(b, im)));
         const lines = linesOf(p, b);
         return [
-          crops.length ? h('div', { class: 'pl-crops' }, crops) : null,
+          infos.length ? h('div', { class: 'pl-info-previews' }, infos) : null,
           p.me ? buyField(b, { keepChecked: true, goodsOpen: false }) : lines.length ? h('ul', { class: 'pl-lines' }, lines.map((l) => h('li', null, l))) : null,
-          !p.me && !crops.length && !lines.length ? h('div', { class: 'pl-hint' }, '살 물건을 적지 않았습니다. 무엇을 살지 물어봐 주세요.') : null
+          !p.me && !infos.length && !lines.length ? h('div', { class: 'pl-hint' }, '살 물건을 적지 않았습니다. 무엇을 살지 물어봐 주세요.') : null
         ];
       };
       return h(
@@ -1132,7 +1185,7 @@
         h(
           'div',
           { class: 'pl-stop-main' },
-          h('div', { class: 'pl-stop-head' }, h('span', { class: 'pl-space' }, spaceText(b)), h('strong', null, b.circleName), b.authorName ? h('small', null, b.authorName) : null, hasTeam() && isSlow(b) ? h('small', null, '⏳ 오래 걸림') : null),
+          h('div', { class: 'pl-stop-head' }, h('span', { class: 'pl-space' }, spaceText(b)), h('strong', null, b.circleName), b.authorName ? h('small', null, b.authorName) : null, hasTeam() && isSlow(b) ? h('small', null, '오래 걸림') : null),
           hasTeam()
             ? buysFor(plan, who, b).map((p) => h('div', { class: 'pl-for' }, h('b', { class: 'pl-for-name' }, dot(p), p.label), things(p)))
             : things(me),
@@ -1155,7 +1208,7 @@
                   renderRoute();
                 }
               },
-              pinned ? '📌 먼저 가기' : '먼저 가기'
+              '먼저 가기'
             ),
             who.me && isChecked(b)
               ? h(
@@ -1222,8 +1275,8 @@
         return zoneSection(
           g,
           [
-            zi > 0 ? h('button', { type: 'button', class: 'pl-btn small', onclick: () => moveZone(g.id, -1) }, '↑ 먼저') : null,
-            zi >= 0 && zi < zoneIds.length - 1 ? h('button', { type: 'button', class: 'pl-btn small', onclick: () => moveZone(g.id, 1) }, '↓ 나중에') : null,
+            zi > 0 ? h('button', { type: 'button', class: 'pl-btn small', onclick: () => moveZone(g.id, -1) }, '먼저') : null,
+            zi >= 0 && zi < zoneIds.length - 1 ? h('button', { type: 'button', class: 'pl-btn small', onclick: () => moveZone(g.id, 1) }, '나중에') : null,
             g.reversible
               ? h(
                   'button',
@@ -1236,7 +1289,7 @@
                       renderRoute();
                     }
                   },
-                  '⇄ 반대로 돌기'
+                  '반대로 돌기'
                 )
               : null
           ],
@@ -1365,7 +1418,7 @@
                 renderRoute();
               }
             },
-            divided ? '✂️ 다시 나누기' : '✂️ 동선 나누기'
+            divided ? '다시 나누기' : '동선 나누기'
           ),
           divided
             ? h(
@@ -1429,13 +1482,13 @@
             renderRoute();
           }),
           h('div', { class: 'pl-summary', 'aria-live': 'polite' }, summaryText),
-          h('button', { type: 'button', class: 'pl-btn', onclick: openDocument }, '📄 PDF 만들기')
+          h('button', { type: 'button', class: 'pl-btn', onclick: openDocument }, 'PDF 내보내기')
         ),
         hasTeam()
           ? h(
               'div',
               { class: 'pl-row pl-people' },
-              chips([['all', '👥 모두 보기'], ...people.map((p) => [p.id, [dot(p), p.label], countFor(plan, p)])], who ? who.id : 'all', (k) => {
+              chips([['all', '모두 보기'], ...people.map((p) => [p.id, [dot(p), p.label], countFor(plan, p)])], who ? who.id : 'all', (k) => {
                 prefs.person = k;
                 savePrefs();
                 renderRoute();
@@ -1469,8 +1522,8 @@
       }
     }
 
-    // ---------- printable document (route + shopping list) ----------
-    function personDocument({ plan, p, groups }, withCrops, pending) {
+    // ---------- printable document (route + shopping list + optional full info sheets) ----------
+    function personDocument({ plan, p, groups }, { withCrops, withInfos }, pending) {
       const total = groups.reduce((n, g) => n + g.stops.length, 0);
       const heading = (part) =>
         h(
@@ -1507,32 +1560,92 @@
           ? h('p', { class: 'pl-doc-goods' }, h('b', null, '판매 목록 '), named.map((g) => [g.name, [g.isNew ? '신간' : '', g.size].filter(Boolean).join(' '), priceOf(g)].filter(Boolean).join(' ')).join(' / '))
           : null;
       };
+      const selectedImages = (b, buyers) => {
+        if (!b.images.length) return [];
+        const all = b.images.map((im, idx) => ({ im, idx }));
+        if (withInfos) return all;
+        if (!withCrops) return [];
+        return all.filter(({ im }) => buyers.some((q) => marksBy(q, b, im.key).length > 0));
+      };
+      const infoBlock = (b, buyers) => {
+        const chosen = selectedImages(b, buyers);
+        if (!chosen.length) return null;
+        const counts = new Map();
+        const items = chosen.map(({ im, idx }) => {
+          const markSets = [
+            ...buyers
+              .filter((q) => q !== p)
+              .map((q) => ({ who: q, marks: marksBy(q, b, im.key), color: q.color, dashed: true })),
+            { who: p, marks: marksBy(p, b, im.key), color: '#ff1744', dashed: false }
+          ].filter((ms) => ms.marks.length);
+          for (const ms of markSets) {
+            const prev = counts.get(ms.who);
+            counts.set(ms.who, { color: ms.color, dashed: ms.dashed, n: (prev?.n || 0) + ms.marks.length });
+          }
+          return h(
+            'figure',
+            { class: 'pl-doc-info-item' },
+            infoCanvas(im, markSets, pending),
+            b.images.length > 1 ? h('figcaption', null, `${idx + 1}/${b.images.length}`) : null
+          );
+        });
+        const legend =
+          hasTeam() && [...counts.keys()].some((q) => q !== p)
+            ? h(
+                'div',
+                { class: 'pl-doc-legend' },
+                [...counts.entries()].map(([q, info]) =>
+                  h('span', null, h('i', { class: `pl-doc-swatch${info.dashed ? ' dashed' : ''}`, style: `border-color:${info.color}` }), q === p ? `${q.name} (본인)` : q.name, ` ${info.n}`)
+                )
+              )
+            : null;
+        return h('div', { class: `pl-doc-infos${items.length > 1 ? ' multi' : ''}` }, h('div', { class: 'pl-doc-info-grid' }, items), legend);
+      };
+      const ruledBox = (rows, cls = '') => h('div', { class: `pl-doc-blank${cls ? ` ${cls}` : ''}`, style: `height:${rows * 9}mm` }, Array.from({ length: Math.max(0, rows - 1) }, () => h('i')));
       const buyRow = (st) => {
         const b = st.booth;
         const memo = p.me ? memoOf(b) : '';
+        const buyers = buysFor(plan, p, b);
+        const infos = infoBlock(b, buyers);
         const things = (q) => {
           const lines = linesOf(q, b);
-          const crops = withCrops ? circlesOf(q, b).map(({ im, m }) => cropCanvas(im, m, 88, pending)) : [];
+          const extraRows = !infos ? 0 : buyers.length > 1 ? 2 : lines.length <= 2 ? 4 : lines.length <= 4 ? 3 : 2;
           return h(
             'div',
             { class: 'pl-doc-for' },
-            crops.length ? h('div', { class: 'pl-doc-crops' }, crops) : null,
             h(
               'div',
               { class: 'pl-doc-buy' },
               hasTeam() ? h('b', null, q === p ? `${q.name} (본인)` : q.name) : null,
               lines.length
-                ? h('ul', null, lines.map((l) => h('li', null, box(), h('span', null, l))))
-                : [h('div', { class: 'pl-doc-blank' }, h('i'), h('i')), goodsNote(b)],
+                ? [h('ul', null, lines.map((l) => h('li', null, box(), h('span', null, l)))), extraRows ? ruledBox(extraRows, 'tall extra') : null]
+                : [infos ? ruledBox(6, 'tall') : h('div', { class: 'pl-doc-blank' }, h('i'), h('i')), goodsNote(b)],
               q === p && memo ? h('p', null, `메모: ${memo}`) : null
             )
           );
         };
+        const thingsBox = h('div', { class: 'pl-doc-things' }, buyers.map(things));
+        if (infos) {
+          return h(
+            'div',
+            { class: 'pl-doc-row with-info' },
+            h(
+              'div',
+              { class: 'pl-doc-who' },
+              box(),
+              h('b', null, String(st.no)),
+              h('strong', null, spaceText(b)),
+              h('span', null, b.circleName),
+              b.authorName ? h('small', null, b.authorName) : null
+            ),
+            h('div', { class: 'pl-doc-entry' }, infos, thingsBox)
+          );
+        }
         return h(
           'div',
           { class: 'pl-doc-row' },
           h('div', { class: 'pl-doc-who' }, box(), h('b', null, String(st.no)), h('div', null, h('strong', null, spaceText(b)), h('div', null, b.circleName), b.authorName ? h('small', null, b.authorName) : null)),
-          h('div', { class: 'pl-doc-things' }, buysFor(plan, p, b).map(things))
+          thingsBox
         );
       };
       const buyPart = h(
@@ -1546,12 +1659,14 @@
 
     function openDocument() {
       const dayList = routeDays();
-      if (!dayList.length || document.querySelector('.pl-print')) return;
+      if (!dayList.length) return false;
+      if (document.querySelector('.pl-print')) return true;
       const pageTitle = document.title;
       const returnFocus = document.activeElement;
       let scope = prefs.day;
       let who = people.some((p) => p.id === prefs.person) ? prefs.person : hasTeam() ? 'all' : me.id;
       let withCrops = true;
+      let withInfos = false;
       let pending = [];
 
       const paper = h('div', { class: 'pl-paper' });
@@ -1562,6 +1677,13 @@
       const cropInput = h('input', { type: 'checkbox', checked: true });
       cropInput.addEventListener('change', () => {
         withCrops = cropInput.checked;
+        draw();
+      });
+      const infoInput = h('input', { type: 'checkbox', checked: false });
+      infoInput.addEventListener('change', () => {
+        withInfos = infoInput.checked;
+        cropInput.checked = withInfos ? true : withCrops;
+        cropInput.disabled = withInfos;
         draw();
       });
       const closeBtn = h('button', { type: 'button', class: 'pl-btn', onclick: close }, '닫기');
@@ -1575,7 +1697,8 @@
             'div',
             { class: 'pl-row' },
             scopeRow,
-            h('label', { class: 'pl-check' }, cropInput, h('span', null, '동그라미 친 그림 넣기')),
+            h('label', { class: 'pl-check' }, cropInput, h('span', null, '동그라미 친 인포')),
+            h('label', { class: 'pl-check' }, infoInput, h('span', null, '전체 인포 이미지 포함')),
             h('div', { class: 'pl-group pl-print-actions' }, printBtn, closeBtn)
           ),
           whoRow,
@@ -1605,19 +1728,43 @@
           return plan.going.filter((p) => who === 'all' || p.id === who).map((p) => ({ plan, p, groups: routeOf(plan, p) })).filter((x) => x.groups.length);
         });
         paper.replaceChildren(
-          ...(sheets.length ? sheets.flatMap((x) => personDocument(x, withCrops, pending)) : [h('p', null, '이 일차에는 들를 부스가 없습니다.')])
+          ...(sheets.length ? sheets.flatMap((x) => personDocument(x, { withCrops, withInfos }, pending)) : [h('p', null, '이 일차에는 들를 부스가 없습니다.')])
         );
         const rows = sheets.flatMap(({ plan, p, groups }) => groups.flatMap((g) => g.stops.flatMap((st) => buysFor(plan, p, st.booth).map((q) => linesOf(q, st.booth).length > 0))));
         const written = rows.filter(Boolean).length;
-        info.textContent = `살 물건을 적은 부스 ${written}곳, 빈칸으로 둔 부스 ${rows.length - written}곳. 인쇄 창이 열리면 대상(프린터)을 'PDF로 저장'으로 고르세요.`;
+        const infoCount = sheets.reduce((n, { plan, p, groups }) => {
+          return (
+            n +
+            groups.reduce((m, g) => {
+              return (
+                m +
+                g.stops.reduce((k, st) => {
+                  const b = st.booth;
+                  if (!b.images.length) return k;
+                  if (withInfos) return k + b.images.length;
+                  if (!withCrops) return k;
+                  const buyers = buysFor(plan, p, b);
+                  return k + b.images.filter((im) => buyers.some((q) => marksBy(q, b, im.key).length > 0)).length;
+                }, 0)
+              );
+            }, 0)
+          );
+        }, 0);
+        info.textContent = `살 물건을 적은 부스 ${written}곳, 빈칸으로 둔 부스 ${rows.length - written}곳${infoCount ? `, 인포 이미지 ${infoCount}장` : ''}. 인쇄 창이 열리면 대상(프린터)을 'PDF로 저장'으로 고르세요.`;
         printBtn.disabled = !sheets.length;
         // Browsers suggest the page title as the PDF file name.
-        document.title = [opts.eventCode, '동선_살물건', scope === 'all' ? '전체' : scope, hasTeam() && (people.find((p) => p.id === who)?.name || '모두')].filter(Boolean).join('_');
+        document.title = [opts.eventCode, infoCount ? '동선_살물건_인포' : '동선_살물건', scope === 'all' ? '전체' : scope, hasTeam() && (people.find((p) => p.id === who)?.name || '모두')].filter(Boolean).join('_');
       }
       async function print() {
         printBtn.disabled = true;
-        await Promise.all(pending);
-        printBtn.disabled = false;
+        const prev = printBtn.textContent;
+        printBtn.textContent = '이미지 준비 중…';
+        try {
+          await Promise.all(pending);
+        } finally {
+          printBtn.textContent = prev;
+          printBtn.disabled = false;
+        }
         window.print();
       }
       function onKey(e) {
@@ -1638,6 +1785,7 @@
       document.addEventListener('keydown', onKey);
       printBtn.focus();
       opts.onLayer?.(close);
+      return true;
     }
 
     // ---------- public ----------
@@ -1662,7 +1810,7 @@
       if (!viewer) show(view);
     }
     const colorOf = (id) => people.find((p) => p.id === id)?.color || 'transparent';
-    return { show, setData, colorOf, isBusy: () => Boolean(viewer) };
+    return { show, setData, colorOf, openPdf: openDocument, isBusy: () => Boolean(viewer) };
   }
 
   globalThis.ShinagakiPlanner = { mount };

@@ -44,7 +44,7 @@ async function saveNatively(blob, filename) {
         h('h2', null, '파일이 준비되었습니다'),
         h('p', null, `${filename} (${(blob.size / 1024 / 1024).toFixed(1)}MB)`),
         note,
-        h('div', { class: 'app-actions' }, button('📤 보내기', out.send, 'on'), button('💾 휴대폰에 저장', save), button('닫기', () => close()))
+        h('div', { class: 'app-actions' }, button('보내기', out.send, 'on'), button('휴대폰에 저장', save), button('닫기', () => close()))
       ],
       resolve
     );
@@ -80,8 +80,8 @@ else setFileSaver(
           h(
             'div',
             { class: 'app-actions' },
-            canSend ? h('button', { type: 'button', class: 'pl-btn on', onclick: send }, '📤 보내기') : null,
-            h('button', { type: 'button', class: `pl-btn${canSend ? '' : ' on'}`, onclick: save }, '💾 휴대폰에 저장'),
+            canSend ? h('button', { type: 'button', class: 'pl-btn on', onclick: send }, '보내기') : null,
+            h('button', { type: 'button', class: `pl-btn${canSend ? '' : ' on'}`, onclick: save }, '휴대폰에 저장'),
             h('button', { type: 'button', class: 'pl-btn', onclick: () => close() }, '닫기')
           )
         ],
@@ -103,9 +103,9 @@ const host = await startPlanner({
     hints: {
       empty: '[내 기기]에서 PC의 데이터를 불러오거나 부스를 추가해 주세요.',
       image: '이 이미지는 휴대폰에 저장되어 있지 않습니다. PC에서 전체 데이터 파일을 다시 만들어 불러와 주세요.',
-      place: '[✏️ 편집]에서 위치를 확인해 주세요.'
+      place: '[편집]에서 위치를 확인해 주세요.'
     },
-    boothActions: (b) => h('button', { type: 'button', class: 'pl-btn small app-edit', onclick: () => edit(b.id) }, '✏️ 편집 · 인포 추가'),
+    boothActions: (b) => h('button', { type: 'button', class: 'pl-btn small app-edit', onclick: () => edit(b.id) }, '편집 · 인포 추가'),
     onLayer: (close) => {
       layerDone = openLayer(close);
     },
@@ -134,7 +134,7 @@ function installCard() {
   const section = card('홈 화면에 추가하기', h('p', null, '추가해 두면 앱처럼 열리고, 인터넷이 안 되는 곳에서도 쓸 수 있습니다. 버튼이 없으면 브라우저 메뉴(⋮)의 [홈 화면에 추가]를 누르세요.'));
   onInstallOffer = () => {
     const offer = installOffer;
-    const install = button('📲 앱 설치', async () => {
+    const install = button('앱 설치', async () => {
       await offer.prompt();
       if ((await offer.userChoice).outcome === 'accepted') section.remove();
       else install.remove(); // the browser allows one question per offer
@@ -149,7 +149,7 @@ function installCard() {
 function boothCard() {
   const { result, say, work } = panelTools();
   const file = h('input', { type: 'file', hidden: true });
-  const csvBtn = button('📄 CSV 불러오기', () => file.click());
+  const csvBtn = button('CSV 불러오기', () => file.click());
   file.onchange = () =>
     work(csvBtn, '불러오는 중…', async () => {
       const items = parseImportedText(decodeText(await file.files[0].arrayBuffer()));
@@ -163,7 +163,7 @@ function boothCard() {
   return card(
     '부스 직접 추가',
     h('p', null, 'PC 없이도 쓸 수 있습니다. 부스를 하나씩 적거나 circle.ms에서 받은 CSV를 불러오고, 인포는 X나 pixiv에서 저장한 그림이나 화면 캡처로 넣으세요.'),
-    h('div', { class: 'pl-row' }, button('➕ 부스 추가', () => edit(null), 'on'), csvBtn, file),
+    h('div', { class: 'pl-row' }, button('부스 추가', () => edit(null), 'on'), csvBtn, file),
     result
   );
 }
@@ -211,12 +211,12 @@ document.querySelector('#viewTabs [data-view="device"]').addEventListener('click
 host.show(host.hasData() ? localStorage.getItem('shinagaki-view') : 'device');
 
 // ---------- offline copy and updates ----------
-if (native) offline.textContent = '✅ 인터넷이 없어도 열립니다. 인포를 모을 때만 인터넷이 필요합니다.';
+if (native) offline.textContent = '인터넷이 없어도 열립니다. 인포를 모을 때만 인터넷이 필요합니다.';
 else if ('serviceWorker' in navigator) {
   const offer = (worker) => {
     document.querySelector('#viewTabs [data-view="device"]').classList.add('badge');
     update.replaceChildren(
-      card('새 버전이 있습니다', h('p', null, '저장된 데이터는 그대로 남습니다.'), h('div', { class: 'pl-row' }, button('🔄 새 버전으로 바꾸기', () => {
+      card('새 버전이 있습니다', h('p', null, '저장된 데이터는 그대로 남습니다.'), h('div', { class: 'pl-row' }, button('새 버전으로 바꾸기', () => {
         navigator.serviceWorker.addEventListener('controllerchange', () => location.reload());
         worker.postMessage('use-new-version');
       }, 'on')))
@@ -235,9 +235,9 @@ else if ('serviceWorker' in navigator) {
       return navigator.serviceWorker.ready;
     })
     .then(() => {
-      offline.textContent = '✅ 인터넷이 없어도 열립니다.';
+      offline.textContent = '인터넷이 없어도 열립니다.';
     })
     .catch(() => {
-      offline.textContent = '⚠️ 앱을 휴대폰에 저장하지 못했습니다. 인터넷이 될 때 앱을 다시 열어 주세요.';
+      offline.textContent = '앱을 휴대폰에 저장하지 못했습니다. 인터넷이 될 때 앱을 다시 열어 주세요.';
     });
 }

@@ -51,8 +51,8 @@ export function collectCard(host) {
   const marks = Object.fromEntries(Object.keys(SITES).map((k) => [k, h('span', { class: 'pl-hint' })]));
   async function showLogins() {
     const { pixiv, x } = await ask('logins');
-    marks.pixiv.textContent = pixiv ? '✅ 로그인됨' : '로그인해야 R-18 인포도 보임';
-    marks.x.textContent = x ? '✅ 로그인됨' : 'X도 찾을 때만 필요';
+    marks.pixiv.textContent = pixiv ? '로그인됨' : '로그인해야 R-18 인포도 보임';
+    marks.x.textContent = x ? '로그인됨' : 'X도 찾을 때만 필요';
     marks.circle.textContent = '즐겨찾기를 읽을 때 필요';
   }
   async function openSite(site) {
@@ -60,7 +60,7 @@ export function collectCard(host) {
     shown = { id: tab.id, site, busy: false };
     await ask('tab.show', {
       tab: tab.id,
-      action: site === 'circle' ? '⭐ 이 화면의 즐겨찾기 읽기' : '',
+      action: site === 'circle' ? '이 화면의 즐겨찾기 읽기' : '',
       text: site === 'circle' ? '로그인한 뒤 즐겨찾기 목록을 열고 아래 버튼을 누르세요.' : '로그인을 마치면 [닫기]를 누르세요. 구글 계정으로는 앱 안에서 로그인할 수 없습니다.'
     });
   }
@@ -102,9 +102,9 @@ export function collectCard(host) {
   const skip = h('input', { type: 'checkbox', checked: true });
   const useX = h('input', { type: 'checkbox' });
   useX.onchange = () => saveSettings({ sources: { x: useX.checked } });
-  const startBtn = button('🚀 인포 모으기', () => start({ skipAdopted: skip.checked }), 'on');
-  const goodsBtn = button('📋 판매 목록만 읽기', () => start({ goodsOnly: true }));
-  const stopBtn = button('⏹ 멈추기', () => collector.ask({ type: 'STOP_COLLECTION' }));
+  const startBtn = button('인포 모으기', () => start({ skipAdopted: skip.checked }), 'on');
+  const goodsBtn = button('판매 목록만 읽기', () => start({ goodsOnly: true }));
+  const stopBtn = button('멈추기', () => collector.ask({ type: 'STOP_COLLECTION' }));
   const progress = h('p', { role: 'status' });
   const logLines = h('div', { class: 'app-log' });
   let running = false;
@@ -147,7 +147,7 @@ export function collectCard(host) {
     host.reload();
   });
 
-  const copyLog = button('📋 기록 복사', async () => {
+  const copyLog = button('기록 복사', async () => {
     const lines = (await getLogs()).slice(-150).map((l) => `${new Date(l.ts).toLocaleTimeString('ko-KR')} [${l.level}] ${l.message}`);
     await navigator.clipboard.writeText([navigator.userAgent, ...lines].join('\n'));
     say(`기록 ${lines.length}줄을 복사했습니다. 부스 이름이 들어 있습니다.`);
@@ -164,11 +164,17 @@ export function collectCard(host) {
     { class: 'pl-team-card' },
     h('h2', null, '인포 모으기 (시험판)'),
     h('p', null, '아래 버튼은 각 사이트의 화면을 앱 안에서 엽니다. 비밀번호는 그 사이트에 직접 입력하며, 앱은 비밀번호를 읽거나 저장하지 않습니다.'),
-    h('div', { class: 'app-form' }, row('circle', '⭐ circle.ms 즐겨찾기 열기'), row('pixiv', '🔑 pixiv 로그인'), row('x', '🔑 X 로그인')),
-    h('div', { class: 'pl-row', style: 'margin-top:14px' }, startBtn, goodsBtn, stopBtn),
-    h('div', { class: 'pl-row' }, h('label', { class: 'pl-check' }, skip, h('span', null, '채택한 부스 건너뛰기')), h('label', { class: 'pl-check' }, useX, h('span', null, 'X에서도 찾기 (느림)'))),
+    h('div', { class: 'app-form' }, row('circle', 'circle.ms 즐겨찾기 열기'), row('pixiv', 'pixiv 로그인'), row('x', 'X 로그인')),
+    h('div', { class: 'pl-row', style: 'margin-top:14px' }, startBtn, stopBtn),
     progress,
-    h('details', null, h('summary', null, '진행 기록'), logLines, h('div', { class: 'pl-row' }, copyLog)),
+    h(
+      'details',
+      { class: 'app-more' },
+      h('summary', null, '추가 옵션'),
+      h('div', { class: 'pl-row' }, h('label', { class: 'pl-check' }, skip, h('span', null, '채택한 부스 건너뛰기')), h('label', { class: 'pl-check' }, useX, h('span', null, 'X에서도 찾기 (느림)'))),
+      h('div', { class: 'pl-row', style: 'margin-top:6px' }, goodsBtn)
+    ),
+    h('details', { class: 'app-more' }, h('summary', null, '진행 기록'), logLines, h('div', { class: 'pl-row' }, copyLog)),
     result
   );
 }

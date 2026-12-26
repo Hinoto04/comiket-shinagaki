@@ -12,21 +12,28 @@
       <img src="../icons/icon48.png" width="32" height="32" alt="icon" />
       <div>
         <h1>Comiket Shinagaki Collector</h1>
-        <p class="sub">circle.ms 즐겨찾기 → 시나가키 수집(circle.ms · pixiv · X) → 오프라인 HTML &amp; Gemini 프롬프트</p>
+        <p class="sub">부스 목록 가져오기 → 인포 수집 → 살 것 고르기 · 동선</p>
       </div>
     </div>
     <div class="top-actions">
-      <button id="scanOpenTabBtn" class="btn">📥 circle.ms 탭 스캔</button>
-      <button id="importBtn" class="btn">📂 CSV / URL 가져오기</button>
-      <button id="collectBtn" class="btn primary">🚀 시나가키 수집 시작</button>
-      <label class="chk" title="이미 인포를 채택한 부스는 다시 찾지 않고, 아직 없는 부스만 찾습니다."><input type="checkbox" id="skipAdopted" /> 채택한 부스 건너뛰기</label>
-      <button id="stopBtn" class="btn danger" style="display:none;">⏹ 중단</button>
-      <button id="promptBtn" class="btn ai">🤖 Gemini 프롬프트</button>
-      <button id="goodsBtn" class="btn" title="모든 부스의 circle.ms 페이지에서 파는 물건의 이름·사이즈·가격만 읽습니다. pixiv와 X는 보지 않습니다.">📋 판매 목록만 읽기</button>
-      <button id="plannerBtn" class="btn primary">🛒 살 것 고르기 · 동선</button>
-      <button id="exportBtn" class="btn success">📄 HTML 내보내기</button>
-      <a class="btn" href="planner.html#device" target="_blank">📱 휴대폰으로 보내기</a>
-      <button id="settingsBtn" class="btn">⚙️ 설정</button>
+      <button id="scanOpenTabBtn" class="btn">circle.ms 탭 스캔</button>
+      <button id="collectBtn" class="btn primary">인포 수집 시작</button>
+      <button id="stopBtn" class="btn danger" style="display:none;">중단</button>
+      <button id="plannerBtn" class="btn">살 것 고르기 · 동선</button>
+      <button id="pdfBtn" class="btn">PDF 내보내기</button>
+      <button id="settingsBtn" class="btn">설정</button>
+      <details class="menu" id="moreMenu">
+        <summary class="btn">더보기</summary>
+        <div class="menu-panel" role="menu">
+          <button id="importBtn" class="menu-item" type="button" role="menuitem">CSV / URL 가져오기</button>
+          <button id="promptBtn" class="menu-item" type="button" role="menuitem">Gemini 프롬프트</button>
+          <button id="goodsBtn" class="menu-item" type="button" role="menuitem" title="모든 부스의 circle.ms 페이지에서 파는 물건의 이름·사이즈·가격만 읽습니다. pixiv와 X는 보지 않습니다.">판매 목록만 읽기</button>
+          <a class="menu-item" href="planner.html#device" target="_blank" role="menuitem">휴대폰으로 보내기</a>
+          <div class="menu-sep"></div>
+          <button id="refilterBtn" class="menu-item" type="button" role="menuitem" title="모아 둔 이미지에서 제목이 맞지 않거나 표지·샘플·아이콘인 것을 뺍니다">인포만 남기기</button>
+          <button id="cacheBtn" class="menu-item" type="button" role="menuitem">이미지 오프라인 캐시</button>
+        </div>
+      </details>
     </div>
   </header>
 
@@ -49,8 +56,8 @@
 
   <section class="toolbar">
     <div class="mode-switch">
-      <button id="modeReviewBtn" class="mode-btn active">🛠️ 후보 검토</button>
-      <button id="modeViewBtn" class="mode-btn">📖 채택된 인포 모아보기</button>
+      <button id="modeReviewBtn" class="mode-btn active">후보 검토</button>
+      <button id="modeViewBtn" class="mode-btn">인포 모아보기</button>
     </div>
     <div class="tabs" id="dayTabs"></div>
     <div class="filters">
@@ -64,9 +71,6 @@
         <option value="pending">대기</option>
         <option value="prompt">Gemini 프롬프트 대상</option>
       </select>
-      <button id="refilterBtn" class="btn small" title="모아 둔 이미지에서 제목이 맞지 않거나 표지·샘플·아이콘인 것을 뺍니다">🧹 인포만 남기기</button>
-      <button id="unapproveAllBtn" class="btn small" title="기존 자동 채택된 이미지를 모두 미채택(후보)으로 되돌립니다">전체 미채택 초기화</button>
-      <button id="cacheBtn" class="btn small">💾 이미지 오프라인 캐시</button>
     </div>
   </section>
 
@@ -79,8 +83,11 @@
       <h3>아직 등록된 부스가 없습니다</h3>
       <p>
         1) Chrome에서 <code>webcatalog.circle.ms</code> 즐겨찾기 페이지를 연 뒤 상단 <strong>[circle.ms 탭 스캔]</strong>을 누르거나,<br />
-        2) <strong>[CSV / URL 가져오기]</strong>로 Gold CSV 또는 부스 URL 목록을 붙여넣어 시작하세요.
+        2) <strong>[더보기 → CSV / URL 가져오기]</strong>로 Gold CSV 또는 부스 URL 목록을 붙여넣어 시작하세요.
       </p>
+      <div class="empty-actions">
+        <button id="emptyImportBtn" class="btn" type="button">CSV / URL 가져오기</button>
+      </div>
     </div>
   </main>
 
@@ -95,11 +102,11 @@
     <div class="lightbox-inner">
       <img id="lbImg" class="lightbox-img" alt="Shinagaki preview" />
       <div class="lightbox-bar">
-        <button class="btn small" id="lbPrev">← 이전</button>
+        <button class="btn small" id="lbPrev">이전</button>
         <span id="lbCaption" class="lb-caption"></span>
         <button class="btn small primary" id="lbToggleApprove" style="display:none;">채택</button>
-        <a class="btn small" id="lbSource" target="_blank" rel="noopener">원본 사이트 ↗</a>
-        <button class="btn small" id="lbNext">다음 →</button>
+        <a class="btn small" id="lbSource" target="_blank" rel="noopener">원본 사이트</a>
+        <button class="btn small" id="lbNext">다음</button>
         <button class="btn small" id="lbClose">닫기 (Esc)</button>
       </div>
       <div id="lbSub" class="lb-sub"></div>
@@ -110,11 +117,11 @@
     <div class="log-head">
       <strong>실시간 로그</strong>
       <div>
-        <button id="clearLogBtn" class="btn small">로그 지우기</button>
-        <button id="toggleLogBtn" class="btn small">접기/펼치기</button>
+        <button id="clearLogBtn" class="btn small" style="display:none;">지우기</button>
+        <button id="toggleLogBtn" class="btn small">펼치기</button>
       </div>
     </div>
-    <div class="log-body" id="logBody"></div>
+    <div class="log-body collapsed" id="logBody"></div>
   </section>
 
   <!-- Modal: Import CSV / URLs -->
@@ -140,7 +147,7 @@
   <div class="modal" id="promptModal">
     <div class="modal-card wide">
       <div class="modal-head">
-        <h2>🤖 Gemini 탐색 프롬프트 생성기 &amp; 응답 가져오기</h2>
+        <h2>Gemini 탐색 프롬프트 생성기 &amp; 응답 가져오기</h2>
         <button class="btn small" data-close="promptModal">닫기</button>
       </div>
       <div class="prompt-tabs">
@@ -182,16 +189,17 @@
   <div class="modal" id="settingsModal">
     <div class="modal-card">
       <div class="modal-head">
-        <h2>⚙️ 수집 및 내보내기 설정</h2>
+        <h2>수집 및 내보내기 설정</h2>
         <button class="btn small" data-close="settingsModal">닫기</button>
       </div>
       <div class="settings-grid">
         <label>행사 코드 (제목에서 찾을 이름)
           <input type="text" id="setEventCode" placeholder="예: C109" />
         </label>
-        <label>HTML 보고서 제목
-          <input type="text" id="setEventTitle" placeholder="예: C109 부스 인포 모음" />
-        </label>
+        <fieldset>
+          <legend>수집 옵션</legend>
+          <label class="chk" title="이미 인포를 채택한 부스는 다시 찾지 않고, 아직 없는 부스만 찾습니다."><input type="checkbox" id="skipAdopted" /> 채택한 부스 건너뛰기</label>
+        </fieldset>
         <fieldset>
           <legend>수집 소스</legend>
           <label class="chk"><input type="checkbox" id="setSrcCircleMs" /> circle.ms 부스 상세 &amp; 공지 이미지 수집</label>
@@ -223,8 +231,7 @@
           <label class="chk"><input type="checkbox" id="setXSearchByName" /> 연결된 계정에서 못 찾으면 작가 이름으로 계정 찾기 (X 로그인 필요)</label>
         </fieldset>
         <fieldset>
-          <legend>HTML 이미지 임베드</legend>
-          <label class="chk"><input type="checkbox" id="setEmbedHtml" /> 이미지를 Base64로 HTML에 직접 포함 (모바일 오프라인 열람 가능)</label>
+          <legend>이미지 저장</legend>
           <div class="two-col">
             <label>최대 가로폭(px) <input type="number" id="setImgMaxWidth" min="600" max="3000" step="100" /></label>
             <label>JPEG 품질(0.5~0.95) <input type="number" id="setImgQuality" min="0.5" max="0.95" step="0.02" /></label>
@@ -232,7 +239,10 @@
         </fieldset>
       </div>
       <div class="modal-foot space-between">
-        <button id="clearAllDataBtn" class="btn danger small">전체 데이터 초기화</button>
+        <div class="foot-group">
+          <button id="unapproveAllBtn" class="btn small" title="기존 자동 채택된 이미지를 모두 미채택(후보)으로 되돌립니다">전체 미채택 초기화</button>
+          <button id="clearAllDataBtn" class="btn danger small">전체 데이터 초기화</button>
+        </div>
         <button id="saveSettingsBtn" class="btn primary">설정 저장</button>
       </div>
     </div>
@@ -256,6 +266,7 @@
         <label>X 링크 (줄바꿈 구분) <textarea id="edXLinks" rows="2"></textarea></label>
         <label>pixiv 링크 (줄바꿈 구분) <textarea id="edPixivLinks" rows="2"></textarea></label>
         <label>메모 <textarea id="edMemo" rows="2"></textarea></label>
+        <label class="chk"><input type="checkbox" id="edNeedsPrompt" /> Gemini 프롬프트 대상으로 표시</label>
         <fieldset>
           <legend>수동 시나가키 이미지 추가</legend>
           <label>이미지 URL 추가 <input type="text" id="edManualImgUrl" placeholder="https://..." /></label>
